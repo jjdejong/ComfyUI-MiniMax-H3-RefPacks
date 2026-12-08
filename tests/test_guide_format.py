@@ -62,7 +62,8 @@ class GuideStructureTests(unittest.TestCase):
         for node in (h.nodes.BExplainsRefPackToH3, h.nodes.BExplainsInspectRefPacks):
             optional = node.INPUT_TYPES()['optional']
             names = list(optional)
-            self.assertEqual(names[names.index('music') + 1:], ['summary', 'prompt_structure', 'continuation'])
+            tail = ['conditioning_cache'] if node is h.nodes.BExplainsRefPackToH3 else []
+            self.assertEqual(names[names.index('music') + 1:], ['summary', 'prompt_structure', 'continuation'] + tail)
             self.assertEqual(optional['prompt_structure'][1]['default'], GUIDE)
             self.assertEqual(optional['continuation'][1]['default'], 'none')
 
