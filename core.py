@@ -162,13 +162,41 @@ def is_raw_prompt(prompt):
     return isinstance(value, dict) and bool(RAW_PROMPT_SECTIONS.intersection(value))
 
 
+# LOCAL PATCH (2026-12-13): pack aliases in raw structured prompts resolve to native H3 labels.
+def resolve_raw_aliases(references, prompt):
+    """Replace the packs' own aliases (<Eve>) in a raw prompt; everything else stays exactly as entered.
+
+    A subject pack becomes <Subject N>; any other pack becomes its own <Picture N>/<Video N>/<Audio N> labels.
+    Role tags (<Outfit 1>), native labels and any other text are not touched, as before.
+    """
+    groups = references["groups"]
+    subjects = subject_numbers(references)
+    labels = {i: [] for i in range(len(groups))}
+    for gi, ei, entry, label in reference_layout(references):
+        labels[gi].append(label)
+    aliases = {f"<{g['alias']}>".casefold(): f"<Subject {subjects[gi]}>" if gi in subjects else " and ".join(labels[gi])
+               for gi, g in enumerate(groups) if g.get("alias")}
+    used = {}
+    def resolve(match):
+        token = match.group()
+        if token.casefold() not in aliases:
+            return token
+        used[token] = aliases[token.casefold()]
+        return used[token]
+    resolved = re.sub(r"<[^<>]+>", resolve, prompt) if aliases else prompt
+    report = "Raw prompt: structure kept as entered."
+    if used:
+        report += "\nAliases resolved in the raw prompt: " + ", ".join(f"{k} -> {v}" for k, v in used.items())
+    return resolved, report
+
+
 def select_references(references, prompt, use_only_referenced=False):
     """Resolve workflow aliases and select whole groups before native slot numbering."""
     validate_aliases(references)
     if is_raw_prompt(prompt):
         if use_only_referenced:
             raise ValueError("Use only referenced groups requires a plain shot instruction, not a raw structured prompt.")
-        return references, prompt, ""
+        return (references,) + resolve_raw_aliases(references, prompt)
     groups = references["groups"]
     subjects = subject_numbers(references)
     layout = list(reference_layout(references))

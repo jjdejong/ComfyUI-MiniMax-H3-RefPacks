@@ -380,16 +380,18 @@ Add still images with the **pose** role to transfer a body pose, such as a dance
 
 ### Allow Raw Prompt
 
-Enable **Allow Raw Prompt** when you want to supply your own compiled/structured prompt. A recognized raw prompt is sent to the text encoder **exactly as entered**, including whitespace.
+Enable **Allow Raw Prompt** when you want to supply your own compiled/structured prompt. A recognized raw prompt is sent to the text encoder **exactly as entered**, including whitespace, with one exception: the packs' own aliases are resolved. A subject pack's alias (`<Eve>`) becomes `<Subject N>`; any other pack's alias (`<Room>`) becomes that pack's own `<Picture N>`, `<Video N>` or `<Audio N>` labels. The reference map lists each replacement.
 
-The node does not wrap it, strip it, serialize it again, expand aliases, append an outfit instruction or validate its prompt tags. It still assembles native reference inputs and attaches the cached tensor data. Model and tensor compatibility checks remain active. The negative prompt is unchanged, as before.
+Apart from that, the node does not wrap it, strip it, serialize it again, expand role tags such as `<Outfit 1>`, append an outfit instruction or validate its prompt tags. It still assembles native reference inputs and attaches the cached tensor data. Model and tensor compatibility checks remain active. The negative prompt is unchanged, as before.
 
 | Detected input | Toggle off | Toggle on |
 | --- | --- | --- |
-| Structured H3 text or recognized JSON | Error explaining how to enable raw mode | Exact passthrough |
+| Structured H3 text or recognized JSON | Error explaining how to enable raw mode | Passthrough; only pack aliases resolved |
 | Ordinary shot instruction | Compiled normally | Compiled normally |
 
 Detection is structural, not semantic. A text line beginning with a recognized section name followed by a colon is sufficient. Leading spaces and capitalization are ignored for text headers.
+
+A plain shot instruction is never raw, whatever the toggle says: without a section heading or JSON section key it is compiled as usual.
 
 Recognized sections are `subject_definitions`, `description`, `summary`, `detailed_description`, `retention_analysis`, `overall_soundscape` and `non_diegetic_music`.
 
