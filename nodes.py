@@ -335,107 +335,161 @@ class BExplainsH3RefPackConditioning:
 
     def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, log_performance=True, compress_motion=False, vae=None, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False, soundscape="", music="", summary="", prompt_structure=LEGACY_FORMAT, continuation="none", conditioning_cache=cond_cache.DEFAULT_MODE):
         started = time.perf_counter()
-        task = model_target(model)
-        references, prompt, selection_report = select_references(references, join_sections(prompt, soundscape, music, summary), use_only_referenced)
-        fallback = ""
-        if not isinstance(length, int) or length < 1:
-            raise ValueError("Length must be a positive integer.")
-        if generation_mode not in ("Auto", "Image", "Video"):
-            raise ValueError("Generation mode must be Auto, Image or Video.")
-        intent = "h3_image" if generation_mode == "Image" or (generation_mode == "Auto" and length <= 4) else "h3_video"
-        if vae is not None:
-            decoder_intent = _vae_target(vae)
-            if intent == "h3_video" and decoder_intent == "h3_image":
-                raise ValueError("Video output requires an H3 Video VAE. Connect a video decoder or select Image mode.")
-        if width < 64 or height < 64 or width % 16 or height % 16:
-            raise ValueError("H3 output width and height must be multiples of 16 (at least 64).")
-        for group in references.get("groups", []):
-            family = group.get("target", group.get("source_target", "h3"))
-            if family not in ("h3", "h3_image", "h3_video"):
-                raise ValueError(f"Pack '{group['name']}' is for {family}. Re-encode it using an H3 VAE.")
-        if intent == "h3_video":
-            if task == "h3_image":
-                raise ValueError("The H3 Image model cannot generate video. Select Image mode (or Auto with length 1-4), or connect an H3 video model.")
-            from comfy_extras.nodes_minimax_h3 import _empty_av_latent
-            latent, actual_length = _empty_av_latent(width,height,length)
-            references = reference_window(references,actual_length,compress_motion)
-            batch_size = 1
-        else:
-            batch_size = length if length <= 4 else 1
-            actual_length = 1
-            if length > 4:
-                fallback = f"Image mode selected: length {length} exceeds the 4-image limit; generating one image."
-                log(fallback)
-            if task == "h3_video":
-                # The video architecture still requires its audio stream. Each batch item
-                # has a single visual frame, never multiple time steps for multiple images.
-                from comfy_extras.nodes_minimax_h3 import _av_latent
-                latent = _av_latent(width, height, 1, 2, batch_size)
-            else:
-                import comfy.model_management
-                latent = {"samples": torch.zeros([batch_size,24,1,height//16,width//16],device=comfy.model_management.intermediate_device())}
-        compiled, blocks, items, mapping = assemble(references,prompt,task,auto_outfit,allow_raw_prompt=allow_raw_prompt,prompt_structure=prompt_structure,continuation=continuation)
-        mapping = selection_report + "\n\n" + mapping
-        tokenize_args = {"minimax_ref_items": items} if task == "h3_video" else {"images": [i["data"] for i in items], "picture_label": "Picture %d: "}
-        if intent == "h3_video":
-            mapping += "\nReference policy: " + ("Compress Motion — complete source clips" if compress_motion else "native leading window, capped at output length")
-            for group in references["groups"]:
-                for e in group["entries"]:
-                    if e["kind"] == "video":
-                        mapping += f"\n{group['name']}: {e.get('source_frame_count',e.get('frame_count','unknown'))} source frames -> {e.get('frame_count','unknown')} reference frames used"
-        if intent == "h3_image" and task == "h3_video":
-            mapping += "\nReference policy: single-frame output; complete input references retained."
-        assembled = time.perf_counter()
+        if isinstance(length, int) and generation_mode in ("Auto", "Image", "Video"):
+            check_output(output_intent(length, generation_mode), vae, width, height)  # before compiling, as in 1.4.0
+        plan = compile_h3_prompt(model_target(model), references, prompt, length, auto_outfit, compress_motion=compress_motion,
+                                 allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced,
+                                 soundscape=soundscape, music=music, summary=summary, prompt_structure=prompt_structure, continuation=continuation)
+        return encode_h3_prompt(plan, model, clip, negative_prompt, width, height, vae=vae, log_performance=log_performance,
+                                conditioning_cache=conditioning_cache, started=started)
+
+
+# LOCAL PATCH (2026-12-13): the compile step is separate from the text encoder, so the
+# Compile H3 Prompt node can show the compiled prompt without running the encoder.
+def output_intent(length, generation_mode):
+    return "h3_image" if generation_mode == "Image" or (generation_mode == "Auto" and length <= 4) else "h3_video"
+
+
+def check_output(intent, vae, width, height):
+    if vae is not None:
+        decoder_intent = _vae_target(vae)
+        if intent == "h3_video" and decoder_intent == "h3_image":
+            raise ValueError("Video output requires an H3 Video VAE. Connect a video decoder or select Image mode.")
+    if width < 64 or height < 64 or width % 16 or height % 16:
+        raise ValueError("H3 output width and height must be multiples of 16 (at least 64).")
+
+
+def compile_h3_prompt(task, references, prompt, length, auto_outfit, compress_motion=False, allow_raw_prompt=False,
+                      generation_mode="Auto", use_only_referenced=False, soundscape="", music="", summary="",
+                      prompt_structure=LEGACY_FORMAT, continuation="none"):
+    """Select, window and compile the references for one model architecture. No model, CLIP or VAE runs here."""
+    params = dict(references=references, prompt=prompt, length=length, auto_outfit=auto_outfit, compress_motion=compress_motion,
+                  allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced,
+                  soundscape=soundscape, music=music, summary=summary, prompt_structure=prompt_structure, continuation=continuation)
+    references, prompt, selection_report = select_references(references, join_sections(prompt, soundscape, music, summary), use_only_referenced)
+    fallback = ""
+    if not isinstance(length, int) or length < 1:
+        raise ValueError("Length must be a positive integer.")
+    if generation_mode not in ("Auto", "Image", "Video"):
+        raise ValueError("Generation mode must be Auto, Image or Video.")
+    intent = output_intent(length, generation_mode)
+    for group in references.get("groups", []):
+        family = group.get("target", group.get("source_target", "h3"))
+        if family not in ("h3", "h3_image", "h3_video"):
+            raise ValueError(f"Pack '{group['name']}' is for {family}. Re-encode it using an H3 VAE.")
+    if intent == "h3_video":
+        if task == "h3_image":
+            raise ValueError("The H3 Image model cannot generate video. Select Image mode (or Auto with length 1-4), or connect an H3 video model.")
+        from comfy_extras.nodes_minimax_h3 import _empty_av_latent
+        actual_length = _empty_av_latent(64, 64, length)[1]  # the 17n+5 frame count; the real latent is made at encode time
+        references = reference_window(references, actual_length, compress_motion)
+        batch_size = 1
+    else:
+        batch_size = length if length <= 4 else 1
+        actual_length = 1
+        if length > 4:
+            fallback = f"Image mode selected: length {length} exceeds the 4-image limit; generating one image."
+            log(fallback)
+    compiled, blocks, items, mapping = assemble(references, prompt, task, auto_outfit, allow_raw_prompt=allow_raw_prompt,
+                                                prompt_structure=prompt_structure, continuation=continuation)
+    mapping = selection_report + "\n\n" + mapping
+    if intent == "h3_video":
+        mapping += "\nReference policy: " + ("Compress Motion — complete source clips" if compress_motion else "native leading window, capped at output length")
+        for group in references["groups"]:
+            for e in group["entries"]:
+                if e["kind"] == "video":
+                    mapping += f"\n{group['name']}: {e.get('source_frame_count',e.get('frame_count','unknown'))} source frames -> {e.get('frame_count','unknown')} reference frames used"
+    if intent == "h3_image" and task == "h3_video":
+        mapping += "\nReference policy: single-frame output; complete input references retained."
+    return {"params": params, "task": task, "intent": intent, "generation_mode": generation_mode, "references": references,
+            "compiled": compiled, "blocks": blocks, "items": items, "mapping": mapping,
+            "actual_length": actual_length, "batch_size": batch_size, "fallback": fallback}
+
+
+def h3_prompt_details(plan, canvas=""):
+    duration = f" ({plan['actual_length'] / 24.0:.3f} seconds at 24 fps)" if plan["intent"] == "h3_video" else ""
+    details = plan["mapping"] + (
+        f"\n\nGeneration mode: {plan['generation_mode']}\n"
+        f"conditioning architecture: {plan['task']}\n"
+        f"output intent: {plan['intent']}\n"
+        f"batch size: {plan['batch_size']}\n"
+        f"output frames: {plan['actual_length']}{duration}\n"
+        f"{canvas}\n"
+    ) + plan["compiled"]
+    if plan["fallback"]:
+        details += "\n" + plan["fallback"]
+    return details
+
+
+def encode_h3_prompt(plan, model, clip, negative_prompt, width, height, vae=None, log_performance=True,
+                     conditioning_cache=cond_cache.DEFAULT_MODE, started=None):
+    """Encode a compiled H3 prompt and attach its references. Recompiles when the model is another architecture."""
+    started = time.perf_counter() if started is None else started
+    task = model_target(model)
+    note = ""
+    if task != plan["task"]:
+        note = (f"Compiled for {plan['task']} but the model is {task}: recompiled for {task}. "
+                f"Set model_type in Compile H3 Prompt to match to preview the prompt that is encoded.")
+        log(note)
+        plan = compile_h3_prompt(task, **plan["params"])
+    intent, batch_size, actual_length = plan["intent"], plan["batch_size"], plan["actual_length"]
+    check_output(intent, vae, width, height)
+    if intent == "h3_video":
+        from comfy_extras.nodes_minimax_h3 import _empty_av_latent
+        latent, _ = _empty_av_latent(width, height, plan["params"]["length"])
+    elif task == "h3_video":
+        # The video architecture still requires its audio stream. Each batch item
+        # has a single visual frame, never multiple time steps for multiple images.
+        from comfy_extras.nodes_minimax_h3 import _av_latent
+        latent = _av_latent(width, height, 1, 2, batch_size)
+    else:
+        import comfy.model_management
+        latent = {"samples": torch.zeros([batch_size,24,1,height//16,width//16],device=comfy.model_management.intermediate_device())}
+    compiled, blocks, items, mapping = plan["compiled"], plan["blocks"], plan["items"], plan["mapping"]
+    tokenize_args = {"minimax_ref_items": items} if task == "h3_video" else {"images": [i["data"] for i in items], "picture_label": "Picture %d: "}
+    assembled = time.perf_counter()
+    if log_performance:
+        log(f"Reference assembly and output latent allocation: {assembled-started:.3f}s")
+        log("Positive text/vision tokenization starting.")
+    tokens = clip.tokenize(compiled, **tokenize_args)
+    tokenized = time.perf_counter()
+    if log_performance:
+        log(f"Positive tokenization: {tokenized-assembled:.3f}s; positive text/vision encoding starting.")
+    negative_tokens = clip.tokenize(negative_prompt)
+    cache_entry = cond_cache.prepare(clip, tokens, negative_tokens, conditioning_cache)
+    cached = cache_entry.load() if cache_entry is not None else None
+    if cached is not None:
+        positive, negative, source = cached
+        encoded = negative_encoded = time.perf_counter()
+        log(f"Conditioning reused from the {source} cache ({encoded-tokenized:.3f}s); text encoder not run.")
+    else:
+        positive = clip.encode_from_tokens_scheduled(tokens)
+        encoded = time.perf_counter()
         if log_performance:
-            log(f"Reference assembly and output latent allocation: {assembled-started:.3f}s")
-            log("Positive text/vision tokenization starting.")
-        tokens = clip.tokenize(compiled, **tokenize_args)
-        tokenized = time.perf_counter()
-        if log_performance:
-            log(f"Positive tokenization: {tokenized-assembled:.3f}s; positive text/vision encoding starting.")
-        negative_tokens = clip.tokenize(negative_prompt)
-        cache_entry = cond_cache.prepare(clip, tokens, negative_tokens, conditioning_cache)
-        cached = cache_entry.load() if cache_entry is not None else None
-        if cached is not None:
-            positive, negative, source = cached
-            encoded = negative_encoded = time.perf_counter()
-            log(f"Conditioning reused from the {source} cache ({encoded-tokenized:.3f}s); text encoder not run.")
-        else:
-            positive = clip.encode_from_tokens_scheduled(tokens)
-            encoded = time.perf_counter()
-            if log_performance:
-                log(f"Positive text/vision encoding: {encoded-tokenized:.3f}s; negative encoding starting.")
-        if not positive or any("minimax_token_tags" not in c[1] for c in positive):
-            raise ValueError("CLIP did not produce native H3 token tags. Load the H3 Qwen3-VL encoder with CLIPLoader type minimax.")
-        if cached is None:
-            negative = clip.encode_from_tokens_scheduled(negative_tokens)
-            negative_encoded = time.perf_counter()
-            if cache_entry is not None:
-                cache_entry.store(positive, negative)
-        positive = attach_refs(positive,blocks,mapping,compiled)
-        duration = f" ({actual_length / 24.0:.3f} seconds at 24 fps)" if intent == "h3_video" else ""
-        details = mapping + (
-            f"\n\nGeneration mode: {generation_mode}\n"
-            f"conditioning architecture: {task}\n"
-            f"output intent: {intent}\n"
-            f"batch size: {batch_size}\n"
-            f"output frames: {actual_length}{duration}\n"
-            f"canvas: {width//16*16}x{height//16*16}\n\n"
-        ) + compiled
-        if fallback:
-            details += "\n" + fallback
-        if log_performance:
-            stats = reference_stats(blocks,items,latent,positive[0][0].shape[1])
-            for line in stats:
-                log(line)
-            log(f"Negative tokenization + encoding and metadata attachment: {negative_encoded-encoded:.3f}s")
-            log(f"Conditioning node total before profiler setup: {negative_encoded-started:.3f}s")
-            model = profile_model(model)
-            details += "\n\nPERFORMANCE\n" + "\n".join(stats) + f"\nPositive encoding: {encoded-tokenized:.3f}s; conditioning total: {negative_encoded-started:.3f}s\nSampling timings will appear in the ComfyUI console."
-        if intent == "h3_image" and batch_size > 1:
-            model = enable_image_batches(model)
-            details += "\nH3 image batch: native batch-one forward passes are collected per denoising step."
-        return (model,positive,negative,latent,details)
+            log(f"Positive text/vision encoding: {encoded-tokenized:.3f}s; negative encoding starting.")
+    if not positive or any("minimax_token_tags" not in c[1] for c in positive):
+        raise ValueError("CLIP did not produce native H3 token tags. Load the H3 Qwen3-VL encoder with CLIPLoader type minimax.")
+    if cached is None:
+        negative = clip.encode_from_tokens_scheduled(negative_tokens)
+        negative_encoded = time.perf_counter()
+        if cache_entry is not None:
+            cache_entry.store(positive, negative)
+    positive = attach_refs(positive,blocks,mapping,compiled)
+    details = h3_prompt_details(plan, f"canvas: {width//16*16}x{height//16*16}\n")
+    if note:
+        details += "\n" + note
+    if log_performance:
+        stats = reference_stats(blocks,items,latent,positive[0][0].shape[1])
+        for line in stats:
+            log(line)
+        log(f"Negative tokenization + encoding and metadata attachment: {negative_encoded-encoded:.3f}s")
+        log(f"Conditioning node total before profiler setup: {negative_encoded-started:.3f}s")
+        model = profile_model(model)
+        details += "\n\nPERFORMANCE\n" + "\n".join(stats) + f"\nPositive encoding: {encoded-tokenized:.3f}s; conditioning total: {negative_encoded-started:.3f}s\nSampling timings will appear in the ComfyUI console."
+    if intent == "h3_image" and batch_size > 1:
+        model = enable_image_batches(model)
+        details += "\nH3 image batch: native batch-one forward passes are collected per denoising step."
+    return (model,positive,negative,latent,details)
 
 
 class BExplainsRefPackToH3(BExplainsH3RefPackConditioning):
@@ -452,6 +506,59 @@ class BExplainsRefPackToH3(BExplainsH3RefPackConditioning):
         result = super().compile(model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit,
                                  log_performance=log_performance, compress_motion=compress_motion, vae=vae, allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced, soundscape=soundscape, music=music, summary=summary, prompt_structure=prompt_structure, continuation=continuation, conditioning_cache=conditioning_cache)
         return result + (vae,)
+
+
+PROMPT_TYPE = "BEXPLAINS_H3_PROMPT"
+MODEL_CHOICES = {"auto": None, "H3 Video (Ref2VA)": "h3_video", "H3 Image": "h3_image"}
+_COMPILE_KEYS = ("references", "prompt", "length", "auto_outfit", "compress_motion", "allow_raw_prompt", "generation_mode",
+                 "use_only_referenced", "soundscape", "music", "summary", "prompt_structure", "continuation")
+
+
+class BExplainsH3CompilePrompt:
+    """The prompt half of RefPack to H3: compiles in milliseconds, without a model, CLIP or VAE."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        schema = BExplainsH3RefPackConditioning.INPUT_TYPES()
+        required = {k: v for k, v in schema["required"].items() if k in _COMPILE_KEYS}
+        required["model_type"] = (list(MODEL_CHOICES), {"default": "auto",
+            "tooltip": "The H3 model the prompt is compiled for. auto: H3 Video for video output, H3 Image for images. "
+                       "Choose H3 Video (Ref2VA) when you generate stills with the video model. "
+                       "Encode H3 Prompt recompiles for the connected model if this does not match."})
+        optional = {k: v for k, v in schema["optional"].items() if k in _COMPILE_KEYS}
+        return {"required": required, "optional": optional}
+    RETURN_TYPES = (PROMPT_TYPE, "STRING")
+    RETURN_NAMES = ("h3_prompt", "reference_map_and_prompt")
+    FUNCTION = "compile"
+    CATEGORY = CATEGORY
+    DESCRIPTION = ("Compile the H3 prompt and select its references, as RefPack to H3 does, without running the text encoder. "
+                   "Preview reference_map_and_prompt by queueing only this node's output; connect h3_prompt to Encode H3 Prompt.")
+
+    def compile(self, references, prompt, length, auto_outfit, model_type="auto", generation_mode="Auto", **kwargs):
+        task = MODEL_CHOICES.get(model_type) or output_intent(length, generation_mode)
+        plan = compile_h3_prompt(task, references, prompt, length, auto_outfit, generation_mode=generation_mode, **kwargs)
+        return (plan, h3_prompt_details(plan))
+
+
+class BExplainsH3EncodePrompt:
+    """The encoder half of RefPack to H3."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        schema = BExplainsH3RefPackConditioning.INPUT_TYPES()
+        return {"required": {"model": ("MODEL",), "clip": ("CLIP",), "vae": schema["optional"]["vae"],
+                             "h3_prompt": (PROMPT_TYPE,),
+                             "negative_prompt": schema["required"]["negative_prompt"],
+                             "width": schema["required"]["width"], "height": schema["required"]["height"]},
+                "optional": {"log_performance": schema["optional"]["log_performance"],
+                             "conditioning_cache": schema["optional"]["conditioning_cache"]}}
+    RETURN_TYPES = BExplainsRefPackToH3.RETURN_TYPES
+    RETURN_NAMES = BExplainsRefPackToH3.RETURN_NAMES
+    FUNCTION = "encode"
+    CATEGORY = CATEGORY
+    DESCRIPTION = "Encode a prompt from Compile H3 Prompt with the H3 text encoder and attach its cached references. Same outputs as RefPack to H3."
+
+    def encode(self, model, clip, vae, h3_prompt, negative_prompt, width, height, log_performance=True, conditioning_cache=cond_cache.DEFAULT_MODE):
+        return encode_h3_prompt(h3_prompt, model, clip, negative_prompt, width, height, vae=vae, log_performance=log_performance,
+                                conditioning_cache=conditioning_cache) + (vae,)
 
 
 class BExplainsInspectRefPacks:
@@ -525,7 +632,8 @@ class BExplainsInspectRefPacks:
 
 
 CLASSES = [BExplainsRefPackToH3,BExplainsH3Duration,BExplainsH3EncodeImages,BExplainsH3EncodeVideo,BExplainsH3EncodeAudio,BExplainsH3PackLatent,
-           BExplainsH3ImportRefMod,BExplainsH3RefPackConditioning,BExplainsInspectRefPacks]
+           BExplainsH3ImportRefMod,BExplainsH3RefPackConditioning,BExplainsInspectRefPacks,
+           BExplainsH3CompilePrompt,BExplainsH3EncodePrompt]
 NODE_CLASS_MAPPINGS = {**LEGACY_CLASSES, **{c.__name__:c for c in CLASSES}}
 NODE_DISPLAY_NAME_MAPPINGS = {**LEGACY_NAMES,
     "BExplainsRefPackToH3": "BExplains RefPack to H3 Encoder",
@@ -541,6 +649,8 @@ NODE_DISPLAY_NAME_MAPPINGS = {**LEGACY_NAMES,
     "BExplainsH3RefPackConditioning": "BExplains H3 RefPack Conditioning",
     "BExplainsRefPacksPreviewText": "BExplains RefPacks Preview Text",
     "BExplainsInspectRefPacks": "BExplains Inspect Refpacks",
+    "BExplainsH3CompilePrompt": "BExplains Compile H3 Prompt",
+    "BExplainsH3EncodePrompt": "BExplains Encode H3 Prompt",
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {k: v for k, v in NODE_DISPLAY_NAME_MAPPINGS.items() if k in NODE_CLASS_MAPPINGS}
