@@ -1,8 +1,8 @@
 {
   "id": "7a107658-0eb0-4aa9-8036-67fa46d8b7cd",
   "revision": 2,
-  "last_node_id": 8,
-  "last_link_id": 6,
+  "last_node_id": 7,
+  "last_link_id": 5,
   "nodes": [
     {
       "id": 1,
@@ -138,7 +138,7 @@
       "id": 4,
       "type": "BExplainsSaveRefPack",
       "pos": [
-        1270,
+        850,
         0
       ],
       "size": [
@@ -152,7 +152,7 @@
         {
           "name": "refpack",
           "type": "BEXPLAINS_REFPACK",
-          "link": 6
+          "link": 3
         },
         {
           "name": "filename",
@@ -244,82 +244,13 @@
       "title": "Note: Creating RefPacks Example",
       "properties": {},
       "widgets_values": [
-        "Hint: To use multiple images for a RefPack, batch them together with a Batch Images node first, then send the output to the images input on the Encode H3 Image Refpack node.\n\nLabel RefPack (between Encode and Save) stores the pack's default role (pick list: character here; choose outfit, item, location, style, pose or keyframe for other packs) and alias, plus one optional label per image in input order: views such as `front view`, `profile` or `full body`, or close-ups such as `face`, `left hand` or `earrings`. H3 cites views in the subject's picture list and close-ups as close-up details named in retention. For a keyframe pack, label each image with its position: `first`, `last of shot 2`, `keyframe of shot 1: a woman at the window`. In shot workflows, Add RefPack's role `from pack` and an empty alias use the stored ones."
+        "Hint: To use multiple images for a RefPack, batch them together with a Batch Images node first, then send the output to the images input on the Encode H3 Image Refpack node.\n"
       ],
       "widgets_values_named": {
         "text": "Hint: To use multiple images for a RefPack, batch them together with a Batch Images node first, then send the output to the images input on the Encode H3 Image Refpack node.\n"
       },
       "color": "#222",
       "bgcolor": "#000"
-    },
-    {
-      "id": 8,
-      "type": "BExplainsLabelRefPack",
-      "pos": [
-        850,
-        0
-      ],
-      "size": [
-        340,
-        220
-      ],
-      "flags": {},
-      "order": 0,
-      "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "refpack",
-          "name": "refpack",
-          "type": "BEXPLAINS_REFPACK",
-          "link": 3
-        },
-        {
-          "localized_name": "labels",
-          "name": "labels",
-          "type": "STRING",
-          "widget": {
-            "name": "labels"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "role",
-          "name": "role",
-          "type": "COMBO",
-          "widget": {
-            "name": "role"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "alias",
-          "name": "alias",
-          "type": "STRING",
-          "widget": {
-            "name": "alias"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "localized_name": "refpack",
-          "name": "refpack",
-          "type": "BEXPLAINS_REFPACK",
-          "links": [
-            6
-          ]
-        }
-      ],
-      "properties": {
-        "cnr_id": "bexplains-refpacks",
-        "Node name for S&R": "BExplainsLabelRefPack"
-      },
-      "widgets_values": [
-        "",
-        "character",
-        ""
-      ]
     }
   ],
   "links": [
@@ -343,7 +274,7 @@
       3,
       3,
       0,
-      8,
+      4,
       0,
       "BEXPLAINS_REFPACK"
     ],
@@ -362,14 +293,6 @@
       4,
       1,
       "STRING"
-    ],
-    [
-      6,
-      8,
-      0,
-      4,
-      0,
-      "BEXPLAINS_REFPACK"
     ]
   ],
   "groups": [],
