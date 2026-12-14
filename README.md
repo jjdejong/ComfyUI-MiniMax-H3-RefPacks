@@ -5,6 +5,22 @@
 
 # MiniMax H3 RefPacks
 
+> **jjdejong fork, branch `jjdejong-features`.** This branch combines the official RefPacks with changes proposed upstream in pull requests and not merged yet:
+>
+> - **Shared RefPacks:** pose and keyframe roles, per-image labels, Label RefPack node, default role and alias stored in a pack (Add RefPack "from pack").
+> - **MiniMax H3 RefPacks:** soundscape and music sections, the MiniMax guide prompt structure with summary and continuation inputs, labels and keyframes in the compiled prompt, a conditioning cache, Compile H3 Prompt + Encode H3 Prompt (preview the prompt without running the text encoder), and pack aliases resolved in raw prompts.
+>
+> Install both packages from the forks, on this branch, under these folder names (the H3 package looks for the shared one by name):
+>
+> ```bash
+> cd ComfyUI/custom_nodes
+> git clone -b jjdejong-features https://github.com/jjdejong/ComfyUI-RefPacks.git BExplains_RefPacks
+> git clone -b jjdejong-features https://github.com/jjdejong/ComfyUI-MiniMax-H3-RefPacks.git BExplains_H3_RefPacks
+> pip install -r BExplains_RefPacks/requirements.txt
+> ```
+>
+> Remove or move any other RefPacks installation first (Manager/registry or another clone), so only one copy of each package loads. Restart ComfyUI afterwards. Update with `git pull` in both folders; this branch is never force-pushed.
+
 ### Local RefPack viewer
 
 With the matching shared RefPacks viewer update, click the **RefPacks icon** in a node's top-right
