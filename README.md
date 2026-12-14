@@ -393,6 +393,8 @@ Detection is structural, not semantic. A text line beginning with a recognized s
 
 A plain shot instruction is never raw, whatever the toggle says: without a section heading or JSON section key it is compiled as usual.
 
+**Use only referenced** works with a raw prompt when the prompt names packs by alias only: packs whose alias does not appear are dropped (keyframe packs always stay), then the aliases are resolved against the remaining packs. A numbered tag such as `<Picture 3>`, `<Subject 2>` or `<Outfit 1>` stops the run with an error, because dropping packs would renumber it; write the alias instead, or turn the filter off.
+
 Recognized sections are `subject_definitions`, `description`, `summary`, `detailed_description`, `retention_analysis`, `overall_soundscape` and `non_diegetic_music`.
 
 For example, this is a raw text prompt when the toggle is enabled:

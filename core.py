@@ -190,12 +190,41 @@ def resolve_raw_aliases(references, prompt):
     return resolved, report
 
 
+# LOCAL PATCH (2026-12-14, jjdejong): "Use only referenced" with a raw prompt. Pack aliases are resolved
+# after the unused packs are dropped, so their numbers stay right. A numbered tag (<Picture 3>, <Subject 2>,
+# <Outfit 1>) would point at the wrong pack once others are dropped, so it is refused with a clear message.
+RAW_NUMBERED_TAG = re.compile(r"<(?:Picture|Video|Audio|Subject|Character|Item|Motion|Outfit|Location|Style|Pose|Keyframe) \d+>",
+                              re.IGNORECASE)
+
+
+def select_raw_references(references, prompt):
+    """Keep only the packs whose alias appears in a raw prompt (keyframes always stay)."""
+    numbered = sorted(set(RAW_NUMBERED_TAG.findall(prompt)))
+    if numbered:
+        raise ValueError("Use only referenced needs pack aliases only in a raw prompt, but the raw structured prompt contains "
+                         + ", ".join(numbered) + ". Write the pack aliases instead, or turn Use only referenced off.")
+    groups = references["groups"]
+    aliases = {f"<{g['alias']}>".casefold(): gi for gi, g in enumerate(groups) if g.get("alias")}
+    selected = {aliases[t.casefold()] for t in re.findall(r"<[^<>]+>", prompt) if t.casefold() in aliases}
+    if not selected:
+        raise ValueError("Use only referenced found no pack alias in the raw structured prompt. Mention the packs by alias, "
+                         "or turn Use only referenced off.")
+    selected |= {i for i, g in enumerate(groups) if g["role"] == "keyframe"}
+    report = []
+    for gi, group in enumerate(groups):
+        name = f"<{group['alias']}> ({group['name']})" if group.get("alias") else group["name"]
+        report.append(f"{'Included' if gi in selected else 'Excluded'}: {name}")
+    return dict(references, groups=[dict(g) for i, g in enumerate(groups) if i in selected]), "\n".join(report)
+
+
 def select_references(references, prompt, use_only_referenced=False):
     """Resolve workflow aliases and select whole groups before native slot numbering."""
     validate_aliases(references)
     if is_raw_prompt(prompt):
         if use_only_referenced:
-            raise ValueError("Use only referenced groups requires a plain shot instruction, not a raw structured prompt.")
+            references, selection = select_raw_references(references, prompt)
+            resolved, report = resolve_raw_aliases(references, prompt)
+            return references, resolved, report + "\n" + selection
         return (references,) + resolve_raw_aliases(references, prompt)
     groups = references["groups"]
     subjects = subject_numbers(references)
