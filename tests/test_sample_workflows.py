@@ -1,4 +1,4 @@
-"""The sample workflows 09/10 match the node definitions, and the 10 prompt compiles with 09-style packs."""
+"""Sample 10's encoder settings compile with packs labelled like sample 09's."""
 import json
 from pathlib import Path
 import sys
@@ -23,8 +23,8 @@ def labelled(name, labels):
 
 class SampleWorkflowTests(unittest.TestCase):
     def test_shot_prompt_compiles_with_prepared_packs(self):
-        wf = json.loads((WF / '10_H3_Shot_Compile_Preview_Encode.json').read_text())
-        comp = next(n for n in wf['nodes'] if n['type'] == 'BExplainsH3CompilePrompt')
+        wf = json.loads((WF / '10_H3_Shot_From_RefPacks.json').read_text())
+        comp = next(n for n in wf['nodes'] if n['type'] == 'BExplainsRefPackToH3')
         v = comp['widgets_values_named']
         prep = json.loads((WF / '09_Prepare_RefPacks_Labels_Pose_Keyframes.json').read_text())
         labels = {n['title'][6:-7]: n['widgets_values'][0].split('\n') for n in prep['nodes']
