@@ -48,3 +48,35 @@ class RawAliasTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RawSelectionTests(unittest.TestCase):
+    """Use only referenced with a raw prompt: alias-only prompts are filtered, numbered tags are refused."""
+
+    def setUp(self):
+        refs = common.add_pack(h.pack(name='Eve'), role='character', alias='Eve')
+        refs = common.add_pack(h.pack(name='Adam'), refs, 'character', alias='Adam')
+        self.refs = common.add_pack(h.pack(name='Room'), refs, 'location', alias='Room')
+
+    def test_unused_packs_drop_and_aliases_renumber(self):
+        raw = "summary:\n<Eve> dances in <Room>. <d>[English] Hi.</d>\n"
+        references, prompt, report = h.core.select_references(self.refs, raw, True)
+        self.assertEqual([g['name'] for g in references['groups']], ['Eve', 'Room'])
+        self.assertEqual(prompt, "summary:\n<Subject 1> dances in <Picture 2>. <d>[English] Hi.</d>\n")
+        self.assertIn('Excluded: <Adam> (Adam)', report)
+        self.assertIn('Included: <Room> (Room)', report)
+
+    def test_numbered_tags_are_refused(self):
+        raw = "summary:\n<Eve> dances in <Picture 3>.\n"
+        with self.assertRaisesRegex(ValueError, r'aliases only.*<Picture 3>'):
+            h.core.select_references(self.refs, raw, True)
+
+    def test_no_alias_is_refused(self):
+        with self.assertRaisesRegex(ValueError, 'no pack alias'):
+            h.core.select_references(self.refs, "summary:\nA quiet room.\n", True)
+
+    def test_filter_off_keeps_every_pack(self):
+        raw = "summary:\n<Eve> dances in <Picture 3>.\n"
+        references, prompt, _ = h.core.select_references(self.refs, raw, False)
+        self.assertEqual(len(references['groups']), 3)
+        self.assertIn('<Picture 3>', prompt)
