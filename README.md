@@ -546,7 +546,7 @@ The current development checks comprise **101 passing CPU tests**, including nat
 | [07 H3 General Picture References](workflows/07_H3_General_Picture_References.json) | General reference pictures without prescribed character roles |
 | [08 Inspect Reference Mapping Only](workflows/08_Inspect_Reference_Mapping_Only.json) | Inspect slots and compiled prompt before encoding |
 | [09 Prepare RefPacks: Labels, Pose, Keyframes](workflows/09_Prepare_RefPacks_Labels_Pose_Keyframes.json) | Character (two views and a face close-up), location, pose and keyframe (first/last) packs, each labelled with Label RefPack Images; notes on labels and on setting default role and alias in the Viewer |
-| [10 H3 Shot: Compile, Preview, Encode](workflows/10_H3_Shot_Compile_Preview_Encode.json) | The four packs with aliases, Compile H3 Prompt (MiniMax guide structure, soundscape, music, summary, continuation) with a fast preview, then Encode H3 Prompt with the conditioning cache |
+| [10 H3 Shot From RefPacks](workflows/10_H3_Shot_From_RefPacks.json) | The four packs with aliases into RefPack to H3 Encoder (MiniMax guide structure, soundscape, music, summary, continuation, conditioning cache); one shot prompt and soundscape shared with Inspect RefPacks to check the compiled prompt without the text encoder |
 
 Weights and media are not bundled. Select locally installed files before running the examples.
 
