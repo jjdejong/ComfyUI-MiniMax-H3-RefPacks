@@ -255,17 +255,6 @@ Outputs: original `references`, `tag_mapping`, `compiled_prompt`, `Images`, `Aud
 
 ### Older node IDs
 
-### BExplains Compile H3 Prompt + BExplains Encode H3 Prompt
-
-Internal IDs: `BExplainsH3CompilePrompt`, `BExplainsH3EncodePrompt`.
-
-The same receiver, split in two so the prompt can be checked without running the text encoder. ComfyUI always runs a node completely, whichever output is used, so previewing RefPack to H3's `reference_map_and_prompt` also encodes the prompt and references, which can take minutes.
-
-- **Compile H3 Prompt** takes the references, the prompt and its sections (soundscape, music, summary, structure, continuation), length, mode and the auto_outfit / use_only_referenced / raw options. It needs no model, CLIP or VAE and returns `h3_prompt` and `reference_map_and_prompt` in milliseconds. `model_type` chooses the architecture the prompt is compiled for; `auto` uses H3 Video for video output and H3 Image for images. Choose H3 Video (Ref2VA) when you make stills with the video model.
-- **Encode H3 Prompt** takes `h3_prompt`, model, CLIP, VAE, negative prompt, width, height and the cache setting, and has the same outputs as RefPack to H3. If the connected model is a different architecture than `model_type`, it recompiles for that model and says so in its report.
-
-Connect a text preview to Compile H3 Prompt and queue only that output to check the prompt. Both paths run the same code as RefPack to H3, which stays available.
-
 **BExplains H3 RefPack Conditioning** (`BExplainsH3RefPackConditioning`) retains its original five outputs. It also supports Auto/Image/Video selection, with an optional decoding VAE for compatibility checks. Prefer RefPack to H3 Encoder for new workflows.
 
 **BExplains Set H3 Reference Latent** (`BExplainsSetH3ReferenceLatent`) remains available for legacy workflows. It appends an H3 still-reference latent to existing conditioning; it does not add vision inputs to the text encoder or perform the new role-aware prompt compilation.

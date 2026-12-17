@@ -340,12 +340,12 @@ class BExplainsH3RefPackConditioning:
         plan = compile_h3_prompt(model_target(model), references, prompt, length, auto_outfit, compress_motion=compress_motion,
                                  allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced,
                                  soundscape=soundscape, music=music, summary=summary, prompt_structure=prompt_structure, continuation=continuation)
-        return encode_h3_prompt(plan, model, clip, negative_prompt, width, height, vae=vae, log_performance=log_performance,
+        return encode_h3_prompt(plan, model, clip, negative_prompt, width, height, log_performance=log_performance,
                                 conditioning_cache=conditioning_cache, started=started)
 
 
-# LOCAL PATCH (2026-12-13): the compile step is separate from the text encoder, so the
-# Compile H3 Prompt node can show the compiled prompt without running the encoder.
+# LOCAL PATCH (2026-12-13): the receiver compiles (compile_h3_prompt: references and prompt, no model,
+# CLIP or VAE) and then encodes (encode_h3_prompt), so the compile step can run and be tested on its own.
 def output_intent(length, generation_mode):
     return "h3_image" if generation_mode == "Image" or (generation_mode == "Auto" and length <= 4) else "h3_video"
 
@@ -363,9 +363,6 @@ def compile_h3_prompt(task, references, prompt, length, auto_outfit, compress_mo
                       generation_mode="Auto", use_only_referenced=False, soundscape="", music="", summary="",
                       prompt_structure=LEGACY_FORMAT, continuation="none"):
     """Select, window and compile the references for one model architecture. No model, CLIP or VAE runs here."""
-    params = dict(references=references, prompt=prompt, length=length, auto_outfit=auto_outfit, compress_motion=compress_motion,
-                  allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced,
-                  soundscape=soundscape, music=music, summary=summary, prompt_structure=prompt_structure, continuation=continuation)
     references, prompt, selection_report = select_references(references, join_sections(prompt, soundscape, music, summary), use_only_referenced)
     fallback = ""
     if not isinstance(length, int) or length < 1:
@@ -401,7 +398,7 @@ def compile_h3_prompt(task, references, prompt, length, auto_outfit, compress_mo
                     mapping += f"\n{group['name']}: {e.get('source_frame_count',e.get('frame_count','unknown'))} source frames -> {e.get('frame_count','unknown')} reference frames used"
     if intent == "h3_image" and task == "h3_video":
         mapping += "\nReference policy: single-frame output; complete input references retained."
-    return {"params": params, "task": task, "intent": intent, "generation_mode": generation_mode, "references": references,
+    return {"length": length, "task": task, "intent": intent, "generation_mode": generation_mode, "references": references,
             "compiled": compiled, "blocks": blocks, "items": items, "mapping": mapping,
             "actual_length": actual_length, "batch_size": batch_size, "fallback": fallback}
 
@@ -421,22 +418,15 @@ def h3_prompt_details(plan, canvas=""):
     return details
 
 
-def encode_h3_prompt(plan, model, clip, negative_prompt, width, height, vae=None, log_performance=True,
+def encode_h3_prompt(plan, model, clip, negative_prompt, width, height, log_performance=True,
                      conditioning_cache=cond_cache.DEFAULT_MODE, started=None):
-    """Encode a compiled H3 prompt and attach its references. Recompiles when the model is another architecture."""
+    """Encode a prompt compiled for this model and attach its references."""
     started = time.perf_counter() if started is None else started
-    task = model_target(model)
-    note = ""
-    if task != plan["task"]:
-        note = (f"Compiled for {plan['task']} but the model is {task}: recompiled for {task}. "
-                f"Set model_type in Compile H3 Prompt to match to preview the prompt that is encoded.")
-        log(note)
-        plan = compile_h3_prompt(task, **plan["params"])
+    task = plan["task"]
     intent, batch_size, actual_length = plan["intent"], plan["batch_size"], plan["actual_length"]
-    check_output(intent, vae, width, height)
     if intent == "h3_video":
         from comfy_extras.nodes_minimax_h3 import _empty_av_latent
-        latent, _ = _empty_av_latent(width, height, plan["params"]["length"])
+        latent, _ = _empty_av_latent(width, height, plan["length"])
     elif task == "h3_video":
         # The video architecture still requires its audio stream. Each batch item
         # has a single visual frame, never multiple time steps for multiple images.
@@ -476,8 +466,6 @@ def encode_h3_prompt(plan, model, clip, negative_prompt, width, height, vae=None
             cache_entry.store(positive, negative)
     positive = attach_refs(positive,blocks,mapping,compiled)
     details = h3_prompt_details(plan, f"canvas: {width//16*16}x{height//16*16}\n")
-    if note:
-        details += "\n" + note
     if log_performance:
         stats = reference_stats(blocks,items,latent,positive[0][0].shape[1])
         for line in stats:
@@ -506,59 +494,6 @@ class BExplainsRefPackToH3(BExplainsH3RefPackConditioning):
         result = super().compile(model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit,
                                  log_performance=log_performance, compress_motion=compress_motion, vae=vae, allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced, soundscape=soundscape, music=music, summary=summary, prompt_structure=prompt_structure, continuation=continuation, conditioning_cache=conditioning_cache)
         return result + (vae,)
-
-
-PROMPT_TYPE = "BEXPLAINS_H3_PROMPT"
-MODEL_CHOICES = {"auto": None, "H3 Video (Ref2VA)": "h3_video", "H3 Image": "h3_image"}
-_COMPILE_KEYS = ("references", "prompt", "length", "auto_outfit", "compress_motion", "allow_raw_prompt", "generation_mode",
-                 "use_only_referenced", "soundscape", "music", "summary", "prompt_structure", "continuation")
-
-
-class BExplainsH3CompilePrompt:
-    """The prompt half of RefPack to H3: compiles in milliseconds, without a model, CLIP or VAE."""
-    @classmethod
-    def INPUT_TYPES(cls):
-        schema = BExplainsH3RefPackConditioning.INPUT_TYPES()
-        required = {k: v for k, v in schema["required"].items() if k in _COMPILE_KEYS}
-        required["model_type"] = (list(MODEL_CHOICES), {"default": "auto",
-            "tooltip": "The H3 model the prompt is compiled for. auto: H3 Video for video output, H3 Image for images. "
-                       "Choose H3 Video (Ref2VA) when you generate stills with the video model. "
-                       "Encode H3 Prompt recompiles for the connected model if this does not match."})
-        optional = {k: v for k, v in schema["optional"].items() if k in _COMPILE_KEYS}
-        return {"required": required, "optional": optional}
-    RETURN_TYPES = (PROMPT_TYPE, "STRING")
-    RETURN_NAMES = ("h3_prompt", "reference_map_and_prompt")
-    FUNCTION = "compile"
-    CATEGORY = CATEGORY
-    DESCRIPTION = ("Compile the H3 prompt and select its references, as RefPack to H3 does, without running the text encoder. "
-                   "Preview reference_map_and_prompt by queueing only this node's output; connect h3_prompt to Encode H3 Prompt.")
-
-    def compile(self, references, prompt, length, auto_outfit, model_type="auto", generation_mode="Auto", **kwargs):
-        task = MODEL_CHOICES.get(model_type) or output_intent(length, generation_mode)
-        plan = compile_h3_prompt(task, references, prompt, length, auto_outfit, generation_mode=generation_mode, **kwargs)
-        return (plan, h3_prompt_details(plan))
-
-
-class BExplainsH3EncodePrompt:
-    """The encoder half of RefPack to H3."""
-    @classmethod
-    def INPUT_TYPES(cls):
-        schema = BExplainsH3RefPackConditioning.INPUT_TYPES()
-        return {"required": {"model": ("MODEL",), "clip": ("CLIP",), "vae": schema["optional"]["vae"],
-                             "h3_prompt": (PROMPT_TYPE,),
-                             "negative_prompt": schema["required"]["negative_prompt"],
-                             "width": schema["required"]["width"], "height": schema["required"]["height"]},
-                "optional": {"log_performance": schema["optional"]["log_performance"],
-                             "conditioning_cache": schema["optional"]["conditioning_cache"]}}
-    RETURN_TYPES = BExplainsRefPackToH3.RETURN_TYPES
-    RETURN_NAMES = BExplainsRefPackToH3.RETURN_NAMES
-    FUNCTION = "encode"
-    CATEGORY = CATEGORY
-    DESCRIPTION = "Encode a prompt from Compile H3 Prompt with the H3 text encoder and attach its cached references. Same outputs as RefPack to H3."
-
-    def encode(self, model, clip, vae, h3_prompt, negative_prompt, width, height, log_performance=True, conditioning_cache=cond_cache.DEFAULT_MODE):
-        return encode_h3_prompt(h3_prompt, model, clip, negative_prompt, width, height, vae=vae, log_performance=log_performance,
-                                conditioning_cache=conditioning_cache) + (vae,)
 
 
 class BExplainsInspectRefPacks:
@@ -632,8 +567,7 @@ class BExplainsInspectRefPacks:
 
 
 CLASSES = [BExplainsRefPackToH3,BExplainsH3Duration,BExplainsH3EncodeImages,BExplainsH3EncodeVideo,BExplainsH3EncodeAudio,BExplainsH3PackLatent,
-           BExplainsH3ImportRefMod,BExplainsH3RefPackConditioning,BExplainsInspectRefPacks,
-           BExplainsH3CompilePrompt,BExplainsH3EncodePrompt]
+           BExplainsH3ImportRefMod,BExplainsH3RefPackConditioning,BExplainsInspectRefPacks]
 NODE_CLASS_MAPPINGS = {**LEGACY_CLASSES, **{c.__name__:c for c in CLASSES}}
 NODE_DISPLAY_NAME_MAPPINGS = {**LEGACY_NAMES,
     "BExplainsRefPackToH3": "BExplains RefPack to H3 Encoder",
@@ -649,8 +583,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {**LEGACY_NAMES,
     "BExplainsH3RefPackConditioning": "BExplains H3 RefPack Conditioning",
     "BExplainsRefPacksPreviewText": "BExplains RefPacks Preview Text",
     "BExplainsInspectRefPacks": "BExplains Inspect Refpacks",
-    "BExplainsH3CompilePrompt": "BExplains Compile H3 Prompt",
-    "BExplainsH3EncodePrompt": "BExplains Encode H3 Prompt",
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {k: v for k, v in NODE_DISPLAY_NAME_MAPPINGS.items() if k in NODE_CLASS_MAPPINGS}
