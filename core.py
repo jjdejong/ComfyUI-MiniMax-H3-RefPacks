@@ -387,6 +387,11 @@ def guide_subject_numbers(references):
     return numbers
 
 
+def sentences(text):
+    """The prompt's sentences; a [Shot N] marker also starts a new one."""
+    return [part for part in re.split(r"(?<=[.!?])\s+|\[Shot \d+\]", text) if part.strip()]
+
+
 def shot_mentions(text):
     """{native tag: [shot numbers]}; text before the first [Shot N] counts as shot 1."""
     parts = re.split(r"\[Shot (\d+)\]", text)
@@ -501,7 +506,8 @@ def _and(items):
 
 
 def _guide_video(definitions, text, summary, soundscape, music, continuation, references, subjects, guide_ids,
-                 item_ids, character_ids, wearer_ids, retention, transfers, labels, counters, details=None, keyframes=(), plain=None):
+                 item_ids, character_ids, wearer_ids, retention, transfers, labels, counters, details=None, keyframes=(), plain=None,
+                 outfit_wearers=None):
     """summary, retention_analysis and detailed_description as MiniMax's reference-mode guide lays them out."""
     shots = shot_mentions(text)
     def where(tag):
@@ -514,7 +520,20 @@ def _guide_video(definitions, text, summary, soundscape, music, continuation, re
             tag = f"<Subject {sid}>"
             if sid in transfers:
                 present = set(shots.get(tag, [1]))
-                targets = [i for i in sorted(wearer_ids) if present & set(shots.get(f"<Subject {i}>", [1]))] or sorted(wearer_ids)
+                if tag in (outfit_wearers or {}):
+                    targets = [outfit_wearers[tag]]
+                elif role == "outfit":
+                    # LOCAL PATCH (2026-12-17, jjdejong): unless Auto Outfit dressed the only wearer, an outfit goes
+                    # to the characters named in the same sentence of the shot text or summary ("<Eve> wears
+                    # <Outfit 1>."), and to no one when neither names it, instead of every character in the shot.
+                    targets = sorted({i for sentence in sentences(text) + sentences(summary) if tag in sentence
+                                      for i in wearer_ids if f"<Subject {i}>" in sentence})
+                    if not targets:
+                        lines.append(f"{tag} (not assigned in the shot instruction): attribute_transfer - the clothing only, "
+                                     "applied only where the shot instruction asks for it.")
+                        continue
+                else:
+                    targets = [i for i in sorted(wearer_ids) if present & set(shots.get(f"<Subject {i}>", [1]))] or sorted(wearer_ids)
                 target = _and([f"<Subject {i}>" for i in targets]) if targets else "the target subject"
                 keep = ("the target keeps its defined identity and physique." if len(targets) < 2 else
                         "the targets keep their defined identities and physiques.")
@@ -712,13 +731,16 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
     soundscape = expand(soundscape, "Soundscape") if soundscape else ""
     music = expand(music, "Music") if music else ""
     summary = expand(summary, "Summary") if summary else ""
+    outfit_assignments = {}  # outfit tag -> wearer subject ID, for the retention line
     if auto_outfit and len(outfit_aliases) == 1 and len(wearer_ids) == 1 and not explicit_outfit:
+        outfit, wearer = next(iter(outfit_aliases.values())), next(iter(wearer_ids))
+        outfit_assignments[outfit] = wearer
         if guide:
-            text = text.rstrip(" .") + f", wearing the outfit {next(iter(outfit_aliases.values()))}."
+            text = text.rstrip(" .") + f", wearing the outfit {outfit}."
         elif item_ids:
-            text = text.rstrip() + f" <Subject {next(iter(wearer_ids))}> is wearing the outfit in {next(iter(outfit_aliases.values()))}."
+            text = text.rstrip() + f" <Subject {wearer}> is wearing the outfit in {outfit}."
         else:
-            text = text.rstrip(" .") + f", wearing the outfit in {next(iter(outfit_aliases.values()))}."
+            text = text.rstrip(" .") + f", wearing the outfit in {outfit}."
     all_labels = set(labels.values())
     for kind, number in re.findall(r"<(Picture|Video|Audio|Subject) (\d+)>", " ".join((text, soundscape, music, summary))):
         if (kind == "Subject" and int(number) not in subject_ids) or (kind != "Subject" and f"<{kind} {number}>" not in all_labels):
@@ -740,7 +762,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
         if guide:
             compiled = _guide_video(definitions, text, summary, soundscape, music, continuation, references, subjects,
                                     guide_ids, item_ids, character_ids, wearer_ids, retention, transfers, labels, counters,
-                                    subject_details, keyframes, plain)
+                                    subject_details, keyframes, plain, outfit_assignments)
         else:
             compiled = ("subject_definitions:\n" + "\n".join(definitions) + "\n\nsummary:\n" + (summary or without_dialogue(plain))
                         + "\n\nretention_analysis:\n" + (subject_retention or "Preserve the explicitly referenced visual content.")

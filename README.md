@@ -319,6 +319,8 @@ With exactly one Character or generic Subject group, exactly one outfit group, a
 
 Item groups do not count as wearers. When an item is also present, the added sentence explicitly identifies the wearer's Subject ID. With multiple possible wearers, the compiler does not choose one automatically. Turn Auto Outfit off to keep the reference available without that automatic instruction.
 
+Otherwise the prompt decides who wears an outfit. In the MiniMax guide structure, the outfit's `attribute_transfer` line names the characters mentioned in the same sentence as it, in the shot text or the summary (`<Eve> enters wearing <Outfit 1>.`); a `[Shot N]` marker also starts a sentence. An outfit the prompt never names is dropped when Use Only Referenced Packs is on; with filtering off it stays in the definitions and is marked as not assigned.
+
 ### Compiled prompt formats
 
 Plain instructions are expanded into the format selected by the diffusion model architecture:
@@ -336,7 +338,7 @@ Using the video model for a still image retains its video-architecture prompt fo
 
 - Every reused visual is a `<Subject N>`: characters, items and subjects keep their IDs; outfits, locations, styles, poses and motion follow in presentation order. `<Location 1>`, `<Outfit 1>`, `<Pose 1>` and so on resolve to those subjects, and Inspect shows the mapping.
 - **summary** opens with a task tag: `[reference generation]` for image or video references, `+ audio reference` for audio, and `[video continuation + ...]` when the clip continues existing footage. The **summary** input supplies the short overview the guide asks for (aliases resolve); empty uses the shot prompt. Start the summary with your own `[...]` tag, such as `[keyframe completion + reference generation]`, to replace the automatic one.
-- **retention_analysis** has one line per reference with the guide's markers: `fully_preserved` for characters, items and locations; `attribute_transfer` for outfits, poses and motion (to the characters in the same shots) and for styles (whole video); `partially_preserved` for source videos; `reference` for audio. The shots come from the `[Shot N]` markers in the prompt: name each subject by its tag or alias in every shot it appears in.
+- **retention_analysis** has one line per reference with the guide's markers: `fully_preserved` for characters, items and locations; `attribute_transfer` for outfits (to the characters in the same sentence, or the single wearer Auto Outfit dresses), poses and motion (to the characters in the same shots) and for styles (whole video); `partially_preserved` for source videos; `reference` for audio. The shots come from the `[Shot N]` markers in the prompt: name each subject by its tag or alias in every shot it appears in.
 - **detailed_description** is the shot prompt. The guide asks for one or two sentences of overall style, then `[Shot 1]`, with later cuts as `[Shot 2] At 00:04.000, ...`, in 350-500 words.
 
 **legacy** is the 1.3.0 layout and the default of the Python API (`assemble`). The **summary** input still replaces its summary there; the continuation is ignored.

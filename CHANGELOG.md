@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- MiniMax guide structure: an outfit's `attribute_transfer` line names the characters mentioned in the same sentence as the outfit (shot text or summary), instead of every character in the shot. An outfit the prompt never names, kept because filtering is off, is marked as not assigned. Auto Outfit is unchanged: one outfit, one wearer.
+
 ## 1.4.0 — 2026-12-10
 
 - Connect H3 preparation, inspection and conditioning nodes to RefPack Viewer, including ad-hoc preparation and inspection of unsaved encoder outputs.
