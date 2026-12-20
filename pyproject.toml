@@ -1,6 +1,6 @@
 [project]
 name = "bexplains-h3-refpacks"
-version = "1.4.1"
+version = "1.4.2"
 description = "Reusable image, video and audio references with role-aware prompting for native MiniMax H3. Requires BExplains RefPacks."
 readme = "README.md"
 license = { file = "LICENSE" }

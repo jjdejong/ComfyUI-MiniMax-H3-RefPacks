@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.2 — 2026-12-19
+
+- Make image, video and audio encoder media sockets optional. Disconnected inputs return no pack without VAE encoding; later image sockets can be used without the first one.
+
 ## 1.4.1 — 2026-12-18
 
 - Resolve `<Reference n>` for general reference groups to their actual Picture, Video or Audio slots during H3 prompt compilation and per-shot filtering. Show the same tag in the inspector; support the shared image-only `picture` role through native `<Picture n>` slots.
