@@ -349,13 +349,65 @@ def shot_mentions(text):
     return found
 
 
+# Optional per-image labels from the shared pack's Label RefPack
+# Images node. On a person, object or subject, a "view" label (front view, profile, full body ...) stays
+# in the main list of pictures; any other label is a close-up detail (face, left hand, mouth, earrings),
+# defined as a close-up of that subject and named in its retention line. Other roles show labels in
+# brackets. Unlabelled packs compile exactly as before.
+VIEW_LABEL = re.compile(r"\b(?:view|profile|angle|full[- ]?(?:body|length)|half[- ]body|upper[- ]body|"
+                        r"head[- ]to[- ]toe|portrait|headshot)\b|3/4", re.I)
+
+
+def image_label(entry):
+    """("view" | "detail" | None, label text) for one pack entry; a 'view:' or 'detail:' prefix decides."""
+    label = (entry.get("label") or "").strip()
+    if not label:
+        return None, ""
+    forced = re.match(r"(view|detail)\s*:\s*", label, re.I)
+    if forced:
+        return forced.group(1).lower(), label[forced.end():].strip()
+    return ("view" if VIEW_LABEL.search(label) else "detail"), label
+
+
+def _bracketed(group, ls):
+    """Each picture tag, followed by its label in brackets when it has one."""
+    out = []
+    for entry, tag in zip(group["entries"], ls):
+        text = image_label(entry)[1]
+        out.append(f"{tag} ({text})" if text else tag)
+    return out
+
+
+def _views_and_details(group, ls):
+    """(view tags with labels, [(tag, detail label)]) for a subject group."""
+    views, details = [], []
+    for entry, tag in zip(group["entries"], ls):
+        kind, text = image_label(entry)
+        if kind == "detail" and text:
+            details.append((tag, re.sub(r"^(?:the|a|an|his|her|their|its)\s+", "", text, flags=re.I)))
+        else:
+            views.append(f"{tag} ({text})" if text else tag)
+    return views, details
+
+
+def _close_ups(details):
+    """"close-ups of the face in <Picture 3> and the left hand in <Picture 4>": cited inside the subject's
+    definition, as the guide asks for pictures that only define a subject (standalone <Picture N> entries
+    are for keyframes and composition anchors)."""
+    return ("a close-up" if len(details) == 1 else "close-ups") + " of " + _and(f"the {text} in {tag}" for tag, text in details)
+
+
+def _detail_note(texts):
+    return f", including the close-up details: {_and(texts)}" if texts else ""
+
+
 def _and(items):
     items = list(items)
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def _guide_video(definitions, text, summary, soundscape, music, continuation, references, subjects, guide_ids,
-                 item_ids, character_ids, wearer_ids, retention, transfers, labels, counters,
+                 item_ids, character_ids, wearer_ids, retention, transfers, labels, counters, details=None,
                  outfit_wearers=None):
     """summary, retention_analysis and detailed_description as MiniMax's reference-mode guide lays them out."""
     shots = shot_mentions(text)
@@ -392,14 +444,14 @@ def _guide_video(definitions, text, summary, soundscape, music, continuation, re
             elif sid in retention:
                 lines.append(f"{tag} (appears in {where(tag)}): {retention[sid]}")
             elif sid in item_ids:
-                lines.append(f"{tag} (appears in {where(tag)}): fully_preserved - shape, proportions, colors, materials and distinctive details.")
+                lines.append(f"{tag} (appears in {where(tag)}): fully_preserved - shape, proportions, colors, materials and distinctive details{_detail_note((details or {}).get(sid))}.")
             elif sid in character_ids:
-                lines.append(f"{tag} (appears in {where(tag)}): fully_preserved - identity, face, hair and body proportions.")
+                lines.append(f"{tag} (appears in {where(tag)}): fully_preserved - identity, face, hair and body proportions{_detail_note((details or {}).get(sid))}.")
             else:
-                lines.append(f"{tag} (appears in {where(tag)}): fully_preserved - defining visual features.")
+                lines.append(f"{tag} (appears in {where(tag)}): fully_preserved - defining visual features{_detail_note((details or {}).get(sid))}.")
         elif role == "video":
-            for ei in range(len(group["entries"])):
-                lines.append(f"{labels[(gi, ei)]} (movement and temporal structure): partially_preserved - its performance, movement and timing guide the target video.")
+            for tag in _bracketed(group, [labels[(gi, ei)] for ei in range(len(group["entries"]))]):
+                lines.append(f"{tag} (movement and temporal structure): partially_preserved - its performance, movement and timing guide the target video.")
         elif role == "audio":
             for ei in range(len(group["entries"])):
                 lines.append(f"{labels[(gi, ei)]}: reference - used as described in the shot instruction.")
@@ -455,9 +507,10 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
     typed_aliases, item_ids, wearer_ids, character_ids = {}, set(), set(), set()
     subjects = subject_numbers(references)
     guide_ids = guide_subject_numbers(references) if guide else subjects
-    outfit_labels, retention, transfers = set(), {}, {}
+    outfit_labels, retention, transfers, subject_details = set(), {}, {}, {}
     for gi, g in presentation_order(references, subjects):
         ls = [labels[(gi, ei)] for ei in range(len(g["entries"]))]
+        described = _bracketed(g, ls)
         report.append(f"{g['role']} {g['role_id']}: {g['name']} -> {', '.join(ls)}")
         if guide and g["role"] in GUIDE_SUBJECT_ROLES:
             sid = guide_ids[gi]
@@ -465,7 +518,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
             subject_ids.add(sid)
             typed_aliases[alias] = f"<Subject {sid}>"
             report[-1] = f"{alias} -> <Subject {sid}>: {g['name']} -> {', '.join(ls)}"
-            shown = " and ".join(ls)
+            shown = " and ".join(described)
             if g["role"] == "outfit":
                 outfit_aliases[alias] = f"<Subject {sid}>"
                 outfit_labels.update(ls)
@@ -487,54 +540,59 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
         if g["role"] in ("subject", "character", "item"):
             sid = subjects[gi]
             subject_ids.add(sid)
+            views, details = _views_and_details(g, ls)
+            subject_details[sid] = [text for _, text in details]
+            shown = " and ".join(views)
+            if details:
+                shown = f"{shown}, with {_close_ups(details)}" if views else _close_ups(details)
             if g["role"] == "character":
                 alias = f"<Character {g['role_id']}>"
                 typed_aliases[alias] = f"<Subject {sid}>"
                 report[-1] = f"{alias} -> <Subject {sid}>: {g['name']} -> {', '.join(ls)}"
                 wearer_ids.add(sid)
                 character_ids.add(sid)
-                definitions.append(f"<Subject {sid}> is one person whose identity, facial features, hairstyle and body proportions are shown in {' and '.join(ls)}. These pictures show the same person.")
+                definitions.append(f"<Subject {sid}> is one person whose identity, facial features, hairstyle and body proportions are shown in {shown}. These pictures show the same person.")
             elif g["role"] == "item":
                 alias = f"<Item {g['role_id']}>"
                 typed_aliases[alias] = f"<Subject {sid}>"
                 report[-1] = f"{alias} -> <Subject {sid}>: {g['name']} -> {', '.join(ls)}"
                 item_ids.add(sid)
-                definitions.append(f"<Subject {sid}> is one object shown in {' and '.join(ls)}. These pictures show the same item; preserve its shape, proportions, colors, materials and distinctive details.")
+                definitions.append(f"<Subject {sid}> is one object shown in {shown}. These pictures show the same item; preserve its shape, proportions, colors, materials and distinctive details.")
             else:
                 wearer_ids.add(sid)
-                definitions.append(f"<Subject {sid}> is one subject shown in {' and '.join(ls)}. These pictures show the same subject; preserve its defining visual features.")
+                definitions.append(f"<Subject {sid}> is one subject shown in {shown}. These pictures show the same subject; preserve its defining visual features.")
         elif g["role"] == "outfit":
             alias = f"<Outfit {g['role_id']}>"
             outfit_aliases[alias] = " and ".join(ls)
             outfit_labels.update(ls)
             report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
-            definitions.append(f"{' and '.join(ls)} supplies the same outfit reference; it does not define an additional person.")
+            definitions.append(f"{' and '.join(described)} supplies the same outfit reference; it does not define an additional person.")
         elif g["role"] == "location":
             alias = f"<Location {g['role_id']}>"
             location_aliases[alias] = "the location shown in " + " and ".join(ls)
             report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
-            definitions.append(f"{' and '.join(ls)} defines the same location, environment and architecture.")
+            definitions.append(f"{' and '.join(described)} defines the same location, environment and architecture.")
         elif g["role"] == "style":
             alias = f"<Style {g['role_id']}>"
             typed_aliases[alias] = " and ".join(ls)
             report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
-            definitions.append(f"{' and '.join(ls)} supplies the visual style reference; use its aesthetic, colors, lighting and rendering style as requested, without defining an additional subject.")
+            definitions.append(f"{' and '.join(described)} supplies the visual style reference; use its aesthetic, colors, lighting and rendering style as requested, without defining an additional subject.")
         elif g["role"] == "pose":
             alias = f"<Pose {g['role_id']}>"
             typed_aliases[alias] = " and ".join(ls)
             report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
-            definitions.append(f"{' and '.join(ls)} supplies a body pose to transfer: body arrangement, contacts, balance and limb placement only, not the people, clothing or setting in the pictures.")
+            definitions.append(f"{' and '.join(described)} supplies a body pose to transfer: body arrangement, contacts, balance and limb placement only, not the people, clothing or setting in the pictures.")
         elif g["role"] in ("reference", "picture") and guide:
-            definitions.append(f"{' and '.join(ls)} is a general reference; use it as described in the shot instruction.")
+            definitions.append(f"{' and '.join(described)} is a general reference; use it as described in the shot instruction.")
         elif g["role"] in ("video", "motion"):
             if g["role"] == "motion":
                 alias = f"<Motion {g['role_id']}>"
                 typed_aliases[alias] = " and ".join(ls)
                 report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
-            for label in ls:
+            for label in described:
                 definitions.append(f"{label} supplies the requested motion, poses, movement and temporal structure for the target subject." if g["role"] == "motion" else f"{label} supplies the source performance, movement and temporal structure.")
         elif g["role"] == "audio":
-            for label in ls:
+            for label in described:
                 definitions.append(f"{label} supplies an audio reference; use it as requested in the shot instruction.")
     if not prompt.strip():
         raise ValueError("Enter a shot prompt.")
@@ -577,16 +635,16 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
         soundscape = soundscape or ("Follow the shot instruction for referenced audio, speech and music." if counters['audio'] else DEFAULT_SOUNDSCAPE_WITH_DIALOGUE if DIALOGUE.search(text) else DEFAULT_SOUNDSCAPE)
         music = music or ("Use referenced music only as requested in the shot instruction." if counters['audio'] else DEFAULT_MUSIC)
         subject_retention = "\n".join(
-            f"<Subject {i}>: preserve object identity, shape, proportions, colors, materials and distinctive details."
+            f"<Subject {i}>: preserve object identity, shape, proportions, colors, materials and distinctive details{_detail_note(subject_details.get(i))}."
             if i in item_ids else
-            f"<Subject {i}>: preserve identity, face, hair and body proportions; apply an explicitly referenced outfit where requested."
+            f"<Subject {i}>: preserve identity, face, hair and body proportions{_detail_note(subject_details.get(i))}; apply an explicitly referenced outfit where requested."
             if i in character_ids else
-            f"<Subject {i}>: preserve defining visual features; apply an explicitly referenced outfit where requested."
+            f"<Subject {i}>: preserve defining visual features{_detail_note(subject_details.get(i))}; apply an explicitly referenced outfit where requested."
             for i in sorted(subject_ids))
         if guide:
             compiled = _guide_video(definitions, text, summary, soundscape, music, continuation, references, subjects,
                                     guide_ids, item_ids, character_ids, wearer_ids, retention, transfers, labels, counters,
-                                    outfit_wearers=outfit_assignments)
+                                    subject_details, outfit_wearers=outfit_assignments)
         else:
             compiled = ("subject_definitions:\n" + "\n".join(definitions) + "\n\nsummary:\n" + (summary or without_dialogue(text))
                         + "\n\nretention_analysis:\n" + (subject_retention or "Preserve the explicitly referenced visual content.")

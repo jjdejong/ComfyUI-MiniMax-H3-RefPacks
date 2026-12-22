@@ -15,6 +15,7 @@ from .core import (
     add_pack,
     assemble,
     join_sections,
+    image_label,
     GUIDE_FORMAT,
     LEGACY_FORMAT,
     PROMPT_STRUCTURES,
@@ -479,7 +480,10 @@ class BExplainsInspectRefPacks:
         for gi,ei,e,label in layout:
             group=references['groups'][gi]
             origin=group.get('source_file') or '(temporary / unsaved)'
-            lines.append(f"{label} -> {origin} | pack: {group['name']} | entry {ei+1} of {len(group['entries'])} | {group['role']} {group['role_id']}")
+            kind,text=image_label(e)
+            kind=kind if group['role'] in ('subject','character','item') else 'label'
+            lines.append(f"{label} -> {origin} | pack: {group['name']} | entry {ei+1} of {len(group['entries'])} | {group['role']} {group['role_id']}"
+                         + (f" | {kind}: {text}" if text else ""))
         lines += ["", "ROLE MAPPINGS"]
         subjects = guide_subject_numbers(references) if prompt_structure == GUIDE_FORMAT else subject_numbers(references)
         for gi,g in enumerate(references['groups']):
