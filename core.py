@@ -182,7 +182,7 @@ def select_references(references, prompt, use_only_referenced=False):
         role = group["role"]
         if gi in subjects:
             tags[f"<Subject {subjects[gi]}>"] = gi
-        if role in ("character", "item", "motion", "outfit", "location", "style", "pose"):
+        if role in ("character", "item", "motion", "outfit", "location", "style", "pose", "reference"):
             tags[f"<{role.title()} {group['role_id']}>"] = gi
         if group.get("alias"):
             tag = f"<{group['alias']}>"
@@ -211,6 +211,10 @@ def select_references(references, prompt, use_only_referenced=False):
         old_index = indices[gi]
         new_labels[old_index].append(label)
         remap[old_entry_labels[(old_index, ei)]] = label
+    for gi in indices:
+        group = groups[gi]
+        if group["role"] == "reference":
+            remap[f"<Reference {group['role_id']}>"] = " and ".join(new_labels[gi])
     for tag, gi in aliases.items():
         if gi not in selected:
             continue
@@ -310,7 +314,7 @@ CONTINUATION_TEXT = {
 }
 GUIDE_SUBJECT_ROLES = ("outfit", "location", "style", "pose", "motion")
 ROLE_ORDER = {"subject": 0, "character": 0, "item": 0, "outfit": 1, "location": 2, "style": 3, "pose": 3,
-              "reference": 3, "video": 4, "motion": 4, "audio": 5}
+              "reference": 3, "picture": 3, "video": 4, "motion": 4, "audio": 5}
 
 
 def presentation_order(references, subjects):
@@ -520,7 +524,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
             typed_aliases[alias] = " and ".join(ls)
             report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
             definitions.append(f"{' and '.join(ls)} supplies a body pose to transfer: body arrangement, contacts, balance and limb placement only, not the people, clothing or setting in the pictures.")
-        elif g["role"] == "reference" and guide:
+        elif g["role"] in ("reference", "picture") and guide:
             definitions.append(f"{' and '.join(ls)} is a general reference; use it as described in the shot instruction.")
         elif g["role"] in ("video", "motion"):
             if g["role"] == "motion":
@@ -547,7 +551,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
     def expand(value, where):
         for alias, actual in {**typed_aliases, **outfit_aliases, **location_aliases}.items():
             value = value.replace(alias, actual)
-        unknown_role = re.search(r"<(Character|Item|Motion|Outfit|Location|Style|Pose) \d+>", value)
+        unknown_role = re.search(r"<(Character|Item|Motion|Outfit|Location|Style|Pose|Reference) \d+>", value)
         if unknown_role:
             raise ValueError(f"{where} refers to missing {unknown_role.group(0)}. Check the reference map.")
         return value

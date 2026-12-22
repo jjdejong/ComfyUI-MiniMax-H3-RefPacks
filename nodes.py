@@ -94,18 +94,20 @@ class BExplainsH3EncodeImages:
     @classmethod
     def INPUT_TYPES(cls):
         image_input = ("IMAGE", {"tooltip": "Accepts one image or a batch. Connect differently sized images to separate inputs to preserve their framing."})
-        return {"required": {"vae": ("VAE",), "images": image_input, "name": ("STRING", {"default": "character"}),
+        return {"required": {"vae": ("VAE",), "name": ("STRING", {"default": "character"}),
                              "reference_megapixels": ("FLOAT", {"default": 0.3, "min": 0.01, "max": 8.0, "step": 0.05})},
-                "optional": {f"image_{i}": image_input for i in range(2, 65)}}
+                "optional": {"images": image_input, **{f"image_{i}": image_input for i in range(2, 65)}}}
     RETURN_TYPES = (PACK_TYPE,)
     RETURN_NAMES = ("refpack",)
     FUNCTION = "encode"
     CATEGORY = CATEGORY
-    DESCRIPTION = "Encode each image once and reuse the same saved pack with H3 Image or H3 Ref2VA. Preparation is detected from the connected native H3 VAE; no model selection is needed."
+    DESCRIPTION = "Encode each image once and reuse the same saved pack with H3 Image or H3 Ref2VA. Disconnected image inputs return no pack for optional subgraph branches. Preparation is detected from the connected native H3 VAE; no model selection is needed."
 
-    def encode(self, vae, images, name, target=None, reference_megapixels=0.3, **kwargs):
+    def encode(self, vae, images=None, name="character", target=None, reference_megapixels=0.3, **kwargs):
+        batches = [batch for batch in [images] + [kwargs.get(f"image_{i}") for i in range(2, 65)] if batch is not None]
+        if not batches:
+            return (None,)
         task = _vae_target(vae, target)
-        batches = [images] + [kwargs[f"image_{i}"] for i in range(2, 65) if kwargs.get(f"image_{i}") is not None]
         individual_images = []
         for batch in batches:
             if not isinstance(batch, torch.Tensor) or batch.ndim != 4 or batch.shape[0] < 1 or batch.shape[-1] < 3:
@@ -128,17 +130,20 @@ class BExplainsH3EncodeImages:
 class BExplainsH3EncodeVideo:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"vae": ("VAE",), "frames": ("IMAGE",), "fps": ("FLOAT", {"default": 24.0, "min": 1.0, "max": 240.0}),
+        return {"required": {"vae": ("VAE",), "fps": ("FLOAT", {"default": 24.0, "min": 1.0, "max": 240.0}),
                              "name": ("STRING", {"default": "dance"}),
                              "reference_megapixels": ("FLOAT", {"default": 0.3, "min": 0.01, "max": 2.0, "step": 0.05}),
-                             "frame_policy": (["pad final frame", "trim tail"],)}}
+                             "frame_policy": (["pad final frame", "trim tail"],)},
+                "optional": {"frames": ("IMAGE",)}}
     RETURN_TYPES = (PACK_TYPE,)
     RETURN_NAMES = ("refpack",)
     FUNCTION = "encode"
     CATEGORY = CATEGORY
-    DESCRIPTION = "Resample video to H3's 24 fps, align to 17n+5 frames, encode once and retain the native 2 fps text-encoder vision frames. Audio is not included."
+    DESCRIPTION = "Resample video to H3's 24 fps, align to 17n+5 frames, encode once and retain the native 2 fps text-encoder vision frames. A disconnected frame input returns no pack. Audio is not included."
 
-    def encode(self, vae, frames, fps, name, reference_megapixels, frame_policy):
+    def encode(self, vae, frames=None, fps=24.0, name="dance", reference_megapixels=0.3, frame_policy="pad final frame"):
+        if frames is None:
+            return (None,)
         if frames.shape[0] < 2:
             raise ValueError("Provide decoded video frames, not a single still image.")
         n = max(5, round(frames.shape[0] * 24.0 / fps))
@@ -164,15 +169,17 @@ class BExplainsH3EncodeVideo:
 class BExplainsH3EncodeAudio:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required":{"audio_vae":("VAE",), "audio":("AUDIO",),
-                            "name":("STRING",{"default":"audio"})}}
+        return {"required":{"audio_vae":("VAE",), "name":("STRING",{"default":"audio"})},
+                "optional":{"audio":("AUDIO",)}}
     RETURN_TYPES = (PACK_TYPE,)
     RETURN_NAMES = ("refpack",)
     FUNCTION = "encode"
     CATEGORY = CATEGORY
-    DESCRIPTION = "Encode an audio reference with the H3 audio VAE using the native Ref2VA path. Chain directly for temporary audio, or save once as a reusable RefPack. Reference guidance is not a waveform passthrough."
+    DESCRIPTION = "Encode an audio reference with the H3 audio VAE using the native Ref2VA path. A disconnected audio input returns no pack for optional subgraph branches. Chain directly for temporary audio, or save once as a reusable RefPack. Reference guidance is not a waveform passthrough."
 
-    def encode(self, audio_vae, audio, name):
+    def encode(self, audio_vae, audio=None, name="audio"):
+        if audio is None:
+            return (None,)
         waveform = audio.get("waveform")
         sr = audio.get("sample_rate")
         if not isinstance(waveform,torch.Tensor) or waveform.ndim != 3 or waveform.shape[0] != 1 or min(waveform.shape[1:]) < 1:
@@ -477,7 +484,7 @@ class BExplainsInspectRefPacks:
         subjects = guide_subject_numbers(references) if prompt_structure == GUIDE_FORMAT else subject_numbers(references)
         for gi,g in enumerate(references['groups']):
             tags=[label for index,_,_,label in layout if index == gi]
-            alias={"subject":"Subject","character":"Character","item":"Item","motion":"Motion","outfit":"Outfit","location":"Location","style":"Style","pose":"Pose"}.get(g['role'])
+            alias={"subject":"Subject","character":"Character","item":"Item","motion":"Motion","outfit":"Outfit","location":"Location","style":"Style","pose":"Pose","reference":"Reference"}.get(g['role'])
             title=f"<{alias} {g['role_id']}>" if alias else f"{g['role']} {g['role_id']}"
             subject = f"<Subject {subjects[gi]}> -> " if g["role"] != "subject" and gi in subjects else ""
             if g.get("alias"):
