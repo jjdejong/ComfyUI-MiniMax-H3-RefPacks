@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.2 — 2026-12-19
+
+- Make image, video and audio encoder media sockets optional. Disconnected inputs return no pack without VAE encoding; later image sockets can be used without the first one.
+
+## 1.4.1 — 2026-12-18
+
+- Resolve `<Reference n>` for general reference groups to their actual Picture, Video or Audio slots during H3 prompt compilation and per-shot filtering. Show the same tag in the inspector; support the shared image-only `picture` role through native `<Picture n>` slots.
+- Requires shared BExplains RefPacks 1.4.2 or newer for the `picture` role. Update the shared package before this companion.
+
 ## 1.4.0 — 2026-12-10
 
 - Connect H3 preparation, inspection and conditioning nodes to RefPack Viewer, including ad-hoc preparation and inspection of unsaved encoder outputs.

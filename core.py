@@ -182,7 +182,7 @@ def select_references(references, prompt, use_only_referenced=False):
         role = group["role"]
         if gi in subjects:
             tags[f"<Subject {subjects[gi]}>"] = gi
-        if role in ("character", "item", "motion", "outfit", "location", "style"):
+        if role in ("character", "item", "motion", "outfit", "location", "style", "reference"):
             tags[f"<{role.title()} {group['role_id']}>"] = gi
         if group.get("alias"):
             tag = f"<{group['alias']}>"
@@ -211,6 +211,10 @@ def select_references(references, prompt, use_only_referenced=False):
         old_index = indices[gi]
         new_labels[old_index].append(label)
         remap[old_entry_labels[(old_index, ei)]] = label
+    for gi in indices:
+        group = groups[gi]
+        if group["role"] == "reference":
+            remap[f"<Reference {group['role_id']}>"] = " and ".join(new_labels[gi])
     for tag, gi in aliases.items():
         if gi not in selected:
             continue
@@ -301,7 +305,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
     typed_aliases, item_ids, wearer_ids, character_ids = {}, set(), set(), set()
     subjects = subject_numbers(references)
     outfit_labels = set()
-    presentation_order = sorted(enumerate(references["groups"]), key=lambda pair: ({"subject": 0, "character": 0, "item": 0, "outfit": 1, "location": 2, "style": 3, "reference": 3, "video": 4, "motion": 4, "audio":5}[pair[1]["role"]], subjects.get(pair[0], pair[1]["role_id"])))
+    presentation_order = sorted(enumerate(references["groups"]), key=lambda pair: ({"subject": 0, "character": 0, "item": 0, "outfit": 1, "location": 2, "style": 3, "reference": 3, "picture": 3, "video": 4, "motion": 4, "audio":5}[pair[1]["role"]], subjects.get(pair[0], pair[1]["role_id"])))
     for gi, g in presentation_order:
         ls = [labels[(gi, ei)] for ei in range(len(g["entries"]))]
         report.append(f"{g['role']} {g['role_id']}: {g['name']} -> {', '.join(ls)}")
@@ -365,7 +369,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
     def expand(value, where):
         for alias, actual in {**typed_aliases, **outfit_aliases, **location_aliases}.items():
             value = value.replace(alias, actual)
-        unknown_role = re.search(r"<(Character|Item|Motion|Outfit|Location|Style) \d+>", value)
+        unknown_role = re.search(r"<(Character|Item|Motion|Outfit|Location|Style|Reference) \d+>", value)
         if unknown_role:
             raise ValueError(f"{where} refers to missing {unknown_role.group(0)}. Check the reference map.")
         return value
