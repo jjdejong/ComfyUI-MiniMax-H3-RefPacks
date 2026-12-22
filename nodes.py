@@ -488,7 +488,7 @@ class BExplainsInspectRefPacks:
         subjects = guide_subject_numbers(references) if prompt_structure == GUIDE_FORMAT else subject_numbers(references)
         for gi,g in enumerate(references['groups']):
             tags=[label for index,_,_,label in layout if index == gi]
-            alias={"subject":"Subject","character":"Character","item":"Item","motion":"Motion","outfit":"Outfit","location":"Location","style":"Style","pose":"Pose","reference":"Reference"}.get(g['role'])
+            alias={"subject":"Subject","character":"Character","item":"Item","motion":"Motion","outfit":"Outfit","location":"Location","style":"Style","pose":"Pose","keyframe":"Keyframe","reference":"Reference"}.get(g['role'])
             title=f"<{alias} {g['role_id']}>" if alias else f"{g['role']} {g['role_id']}"
             subject = f"<Subject {subjects[gi]}> -> " if g["role"] != "subject" and gi in subjects else ""
             if g.get("alias"):

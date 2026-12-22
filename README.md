@@ -288,6 +288,7 @@ Character and Item alias counters are independent, while their native Subject ID
 | `location` | `<Location n>` | The location group's actual Picture slots |
 | `style` | `<Style n>` | The style group's actual Picture slots |
 | `pose` | `<Pose n>` | The pose group's actual Picture slots; a body pose to transfer, not extra people |
+| `keyframe` | `<Keyframe n>` | The keyframe group's actual Picture slots; concrete frames of the clip, positioned by their labels |
 | `motion` | `<Motion n>` | The motion group's actual Video slots |
 | `video` | `<Video n>` | Native video slot; numbered across all video entries |
 | `audio` | `<Audio n>` | Native audio slot |
@@ -336,6 +337,25 @@ Using the video model for a still image retains its video-architecture prompt fo
 **legacy** is the 1.3.0 layout and the default of the Python API (`assemble`). The **summary** input still replaces its summary there; the continuation is ignored.
 
 **continuation** (video, MiniMax guide only) says whether the clip continues fixed footage, however that footage is supplied (motion context, pinned latents, a leading video guide). `extend` (fixed opening frames), `prepend` (fixed closing frames) or `bridge` (both) adds the `video continuation` tag and an opening sentence asking the model to match that footage. Set it for each run; `none` is the default.
+
+### Keyframes: first, last and in-shot frames
+
+Add a pack with role **keyframe** when its images are concrete frames of the clip rather than definitions of a person or place. Label each image with its position (Label RefPack):
+
+| Label | Meaning |
+| --- | --- |
+| `first` / `first of shot 2` | The shot's first frame |
+| `last` / `last of shot 2` | The shot's last frame |
+| `keyframe` / `keyframe of shot 2` | A frame inside the shot |
+
+The shot defaults to 1. Anything after a colon describes the frame as a noun phrase: `first: a woman at the window`. Following MiniMax's guide, the compiler then writes:
+
+- a standalone definition: `<Picture 4> is the first frame of [Shot 1], showing a woman at the window.`
+- a retention line: `<Picture 4> ([Shot 1] first frame): fully_preserved - its composition, framing, subject positions and appearance.`
+- the `[keyframe completion]` task tag in the summary;
+- an anchor sentence in the shot, unless the prompt already names the picture or its alias: `The shot begins from <Picture 4>.` opens the shot (after an `At MM:SS.mmm, ...` sentence), `The shot ends on ...` and `The shot's keyframe corresponds to ...` close it. The summary keeps your text without them.
+
+Positions are tied to shots, as in the guide; there is no timestamp for a keyframe. To place a frame at an exact time, start or end a shot there (`[Shot 2] At 00:03.500, ...`). The picture is a reference, so the timing is an instruction to the model, not a pinned latent frame. Keyframe groups are always kept by **use_only_referenced**, and H3 Image rejects them.
 
 ### Image labels: views and close-up details
 
