@@ -195,10 +195,23 @@ Internal ID: `BExplainsRefPackToH3`.
 | `log_performance` | Log reference sizes and encoding/sampling timing information |
 | `compress_motion` | Present complete video references instead of the default leading window |
 | `allow_raw_prompt` | Allow recognized structured text/JSON to bypass prompt rewriting |
+| `conditioning_cache` | Reuse the encoded prompt pair: `memory + disk` (default), `memory` or `off`. See below |
 
 Outputs, in order: `model`, `positive`, `negative`, `latent`, `reference_map_and_prompt`, `vae`.
 
 The output VAE is the same object supplied at the input. Connecting it to VAEDecode keeps output intent and decoding aligned. The receiver does not VAE-encode generated pixels.
+
+#### Conditioning cache
+
+ComfyUI re-runs the receiver whenever anything upstream of its `model` input changes, such as a LoRA, an attention patch or the sigma shift. Encoding a long reference prompt through the 32B text encoder can take many minutes, although its result depends only on the text encoder and the tokens. The receiver therefore caches the encoded positive/negative pair under a key built from:
+
+- the tokens: the compiled prompt, the negative prompt and every reference image/video tensor;
+- the text encoder: its files (path, size, modification time), loader options, layer, dtype and device;
+- the source code of the encoder's Python modules.
+
+Switching models, model-only LoRAs, samplers or seeds therefore reuses the cached pair. Any change to the compiled prompt or the negative prompt, including one made indirectly by a setting such as `auto_outfit`, encodes again. Reverting the change finds the earlier entry again. Reference latents are attached fresh on every run.
+
+The last two pairs stay in memory. With `memory + disk`, pairs are also saved under the ComfyUI user folder in `bexplains-h3-refpacks/conditioning-cache`, so they survive restarts; the oldest are removed beyond 10 GB (set `BEXPLAINS_H3_COND_CACHE_GB` to change it). A text encoder with hooks is never cached. One with LoRA patches (a LoRA with text-encoder weights loaded at the CLIP), or one whose loader cannot be identified, is cached in memory only, for the current ComfyUI process.
 
 #### Image versus video intent
 

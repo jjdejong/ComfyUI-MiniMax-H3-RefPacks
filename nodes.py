@@ -29,6 +29,7 @@ from .batching import enable_image_batches
 from bexplains_refpacks.storage import load_pack, save_pack
 from bexplains_refpacks.media import extract_media
 from .diagnostics import log, reference_stats, profile_model
+from . import cond_cache
 from bexplains_refpacks.nodes import (
     ROOT,
     _path,
@@ -297,14 +298,19 @@ class BExplainsH3RefPackConditioning:
                         "tooltip": "Allow structured H3 section prompts or JSON with H3 section keys to pass through exactly as entered. Skips prompt expansion, aliases, auto-outfit and prompt tag checks. Plain shot instructions still compile normally; reference tensors remain attached."}),
                     "generation_mode": (["Auto", "Image", "Video"], {"default": "Auto",
                         "tooltip": "Auto: length 1-4 generates that many independent images; length 5+ generates video. Video mode requires an H3 video model and video-capable decoder; length is rounded up to 17n+5 at 24 fps, with 5 frames minimum (even when length is 1-4). Image mode forces still output: length 1-4 is the image batch count; larger lengths produce one image. The VAE no longer selects the mode."}),
-                    "use_only_referenced": ("BOOLEAN", {"default": True, "tooltip": "Include only groups named by aliases or numbered tags in the positive shot prompt. Mention outfit aliases explicitly. Raw structured prompts are not supported with filtering."})}}
+                    "use_only_referenced": ("BOOLEAN", {"default": True, "tooltip": "Include only groups named by aliases or numbered tags in the positive shot prompt. Mention outfit aliases explicitly. Raw structured prompts are not supported with filtering."}),
+                    # Reuse encoded conditioning across runs
+                    "conditioning_cache": (list(cond_cache.MODES), {"default": cond_cache.DEFAULT_MODE,
+                        "tooltip": "Reuse the encoded positive/negative conditioning when the text encoder, compiled prompt, references and negative prompt are unchanged, "
+                                   "so changing attention, LoRAs or sampler settings does not re-run the text encoder. "
+                                   "memory + disk also keeps it across restarts (ComfyUI user folder, bexplains-h3-refpacks/conditioning-cache, 10 GB by default). off: always encode."})}}
     RETURN_TYPES = ("MODEL", "CONDITIONING", "CONDITIONING", "LATENT", "STRING")
     RETURN_NAMES = ("model", "positive", "negative", "latent", "reference_map_and_prompt")
     FUNCTION = "compile"
     CATEGORY = CATEGORY
     DESCRIPTION = "Assemble all references before fresh prompt encoding. Present cached images/video frames to H3's text encoder and attach the matching cached VAE latents. No VAE runs here."
 
-    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, log_performance=True, compress_motion=False, vae=None, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False):
+    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, log_performance=True, compress_motion=False, vae=None, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False, conditioning_cache=cond_cache.DEFAULT_MODE):
         started = time.perf_counter()
         task = model_target(model)
         references, prompt, selection_report = select_references(references, prompt, use_only_referenced)
@@ -364,15 +370,26 @@ class BExplainsH3RefPackConditioning:
         tokenized = time.perf_counter()
         if log_performance:
             log(f"Positive tokenization: {tokenized-assembled:.3f}s; positive text/vision encoding starting.")
-        positive = clip.encode_from_tokens_scheduled(tokens)
-        encoded = time.perf_counter()
-        if log_performance:
-            log(f"Positive text/vision encoding: {encoded-tokenized:.3f}s; negative encoding starting.")
+        negative_tokens = clip.tokenize(negative_prompt)
+        cache_entry = cond_cache.prepare(clip, tokens, negative_tokens, conditioning_cache)
+        cached = cache_entry.load() if cache_entry is not None else None
+        if cached is not None:
+            positive, negative, source = cached
+            encoded = negative_encoded = time.perf_counter()
+            log(f"Conditioning reused from the {source} cache ({encoded-tokenized:.3f}s); text encoder not run.")
+        else:
+            positive = clip.encode_from_tokens_scheduled(tokens)
+            encoded = time.perf_counter()
+            if log_performance:
+                log(f"Positive text/vision encoding: {encoded-tokenized:.3f}s; negative encoding starting.")
         if not positive or any("minimax_token_tags" not in c[1] for c in positive):
             raise ValueError("CLIP did not produce native H3 token tags. Load the H3 Qwen3-VL encoder with CLIPLoader type minimax.")
+        if cached is None:
+            negative = clip.encode_from_tokens_scheduled(negative_tokens)
+            negative_encoded = time.perf_counter()
+            if cache_entry is not None:
+                cache_entry.store(positive, negative)
         positive = attach_refs(positive,blocks,mapping,compiled)
-        negative = clip.encode_from_tokens_scheduled(clip.tokenize(negative_prompt))
-        negative_encoded = time.perf_counter()
         duration = f" ({actual_length / 24.0:.3f} seconds at 24 fps)" if intent == "h3_video" else ""
         details = mapping + (
             f"\n\nGeneration mode: {generation_mode}\n"
@@ -408,9 +425,9 @@ class BExplainsRefPackToH3(BExplainsH3RefPackConditioning):
     RETURN_NAMES = BExplainsH3RefPackConditioning.RETURN_NAMES + ("vae",)
     DESCRIPTION = "H3 receiver: Auto selects images for length 1-4 and video for length 5+. Image/Video explicitly overrides Auto. Image lengths 1-4 are independent batch items with T=1; greater lengths fall back to one image. The model still selects native conditioning format. Connect the VAE output to VAEDecode."
 
-    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, vae, log_performance=True, compress_motion=False, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False):
+    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, vae, log_performance=True, compress_motion=False, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False, conditioning_cache=cond_cache.DEFAULT_MODE):
         result = super().compile(model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit,
-                                 log_performance=log_performance, compress_motion=compress_motion, vae=vae, allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced)
+                                 log_performance=log_performance, compress_motion=compress_motion, vae=vae, allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced, conditioning_cache=conditioning_cache)
         return result + (vae,)
 
 
