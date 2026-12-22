@@ -279,7 +279,7 @@ Character and Item alias counters are independent, while their native Subject ID
 
 ### Roles and aliases
 
-| Add RefPack role | Instruction tag | Native interpretation |
+| Add RefPack role | Instruction tag | Native interpretation (legacy structure; MiniMax guide makes outfit, location, style, pose and motion `<Subject m>` too) |
 | --- | --- | --- |
 | `character` | `<Character n>` | A `<Subject m>` with person identity/appearance guidance |
 | `item` | `<Item n>` | A `<Subject m>` with object shape, material, color and detail guidance |
@@ -287,6 +287,7 @@ Character and Item alias counters are independent, while their native Subject ID
 | `outfit` | `<Outfit n>` | The outfit group's actual Picture slots |
 | `location` | `<Location n>` | The location group's actual Picture slots |
 | `style` | `<Style n>` | The style group's actual Picture slots |
+| `pose` | `<Pose n>` | The pose group's actual Picture slots; a body pose to transfer, not extra people |
 | `motion` | `<Motion n>` | The motion group's actual Video slots |
 | `video` | `<Video n>` | Native video slot; numbered across all video entries |
 | `audio` | `<Audio n>` | Native audio slot |
@@ -310,6 +311,8 @@ With exactly one Character or generic Subject group, exactly one outfit group, a
 
 Item groups do not count as wearers. When an item is also present, the added sentence explicitly identifies the wearer's Subject ID. With multiple possible wearers, the compiler does not choose one automatically. Turn Auto Outfit off to keep the reference available without that automatic instruction.
 
+Otherwise the prompt decides who wears an outfit. In the MiniMax guide structure, the outfit's `attribute_transfer` line names the characters mentioned in the same sentence as it, in the shot text or the summary (`<Eve> enters wearing <Outfit 1>.`); a `[Shot N]` marker also starts a sentence. An outfit the prompt never names is dropped when Use Only Referenced Packs is on; with filtering off it stays in the definitions and is marked as not assigned.
+
 ### Compiled prompt formats
 
 Plain instructions are expanded into the format selected by the diffusion model architecture:
@@ -320,6 +323,23 @@ Plain instructions are expanded into the format selected by the diffusion model 
 | H3 video architecture | `subject_definitions`, `summary`, `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music` |
 
 Using the video model for a still image retains its video-architecture prompt format. Output intent and conditioning format are separate decisions.
+
+### Prompt structure: MiniMax guide or legacy
+
+*RefPack to H3* and *Inspect Refpacks* have a **prompt_structure** choice. **MiniMax guide** (the node default) follows MiniMax's reference-mode prompt guide ([`docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md`](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)):
+
+- Every reused visual is a `<Subject N>`: characters, items and subjects keep their IDs; outfits, locations, styles, poses and motion follow in presentation order. `<Location 1>`, `<Outfit 1>`, `<Pose 1>` and so on resolve to those subjects, and Inspect shows the mapping.
+- **summary** opens with a task tag: `[reference generation]` for image or video references, `+ audio reference` for audio, and `[video continuation + ...]` when the clip continues existing footage. The **summary** input supplies the short overview the guide asks for (aliases resolve); empty uses the shot prompt. Start the summary with your own `[...]` tag, such as `[keyframe completion + reference generation]`, to replace the automatic one.
+- **retention_analysis** has one line per reference with the guide's markers: `fully_preserved` for characters, items and locations; `attribute_transfer` for outfits (to the characters in the same sentence, or the single wearer Auto Outfit dresses), poses and motion (to the characters in the same shots) and for styles (whole video); `partially_preserved` for source videos; `reference` for audio. The shots come from the `[Shot N]` markers in the prompt: name each subject by its tag or alias in every shot it appears in.
+- **detailed_description** is the shot prompt. The guide asks for one or two sentences of overall style, then `[Shot 1]`, with later cuts as `[Shot 2] At 00:04.000, ...`, in 350-500 words.
+
+**legacy** is the 1.3.0 layout and the default of the Python API (`assemble`). The **summary** input still replaces its summary there; the continuation is ignored.
+
+**continuation** (video, MiniMax guide only) says whether the clip continues fixed footage, however that footage is supplied (motion context, pinned latents, a leading video guide). `extend` (fixed opening frames), `prepend` (fixed closing frames) or `bridge` (both) adds the `video continuation` tag and an opening sentence asking the model to match that footage. Set it for each run; `none` is the default.
+
+### Pose references
+
+Add still images with the **pose** role to transfer a body pose, such as a dance hold, without adding the people in the pictures. In the MiniMax guide structure the pose becomes a subject (`<Pose 1>` → `<Subject N>`) marked `attribute_transfer` to the characters in the same shots. In the legacy structure `<Pose 1>` expands to its pictures with a pose-only definition line. Use **motion** for video.
 
 ### Allow Raw Prompt
 
