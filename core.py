@@ -240,8 +240,43 @@ def select_references(references, prompt, use_only_referenced=False):
     return result, resolved, "\n".join(report) if use_only_referenced or aliases else ""
 
 
-def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False):
-    references, prompt, selection_report = select_references(references, prompt)
+# The stock compiler always wrote "No dialogue." as the whole
+# overall_soundscape and "No music is requested." with no override, so compiled prompts could not ask
+# for breathing, footsteps or music. Default to the non-verbal sounds of the action and accept optional
+# soundscape/music text. They ride along with the prompt through select_references (joined by
+# sentinels) so workflow aliases resolve and "use only referenced" sees their tags too.
+# An empty music section is "N/A", as in MiniMax's own examples: even "No music is requested." names
+# music, and some generations then add a score.
+DEFAULT_MUSIC = "N/A"
+DEFAULT_SOUNDSCAPE = ("Natural ambient sound of the setting and the physical sounds of the action, such as "
+                      "footsteps, fabric movement and breathing. No speech.")
+# With <d> dialogue in the prompt, "No speech." would contradict it; the guide keeps dialogue in
+# detailed_description only, so the soundscape then just leaves speech out.
+DEFAULT_SOUNDSCAPE_WITH_DIALOGUE = ("Natural ambient sound of the setting and the physical sounds of the action, "
+                                    "such as footsteps, fabric movement and breathing.")
+DIALOGUE = re.compile(r"<d>.*?(?:</d>|$)", re.S)
+_SOUND_SEP = "\n\u241eSOUNDSCAPE\u241e\n"
+_MUSIC_SEP = "\n\u241eMUSIC\u241e\n"
+
+
+def join_sections(prompt, soundscape="", music=""):
+    """One string for select_references; split_sections undoes it."""
+    if not (soundscape or "").strip() and not (music or "").strip():
+        return prompt
+    return prompt + _SOUND_SEP + (soundscape or "") + _MUSIC_SEP + (music or "")
+
+
+def split_sections(text):
+    if _SOUND_SEP not in text:
+        return text, "", ""
+    prompt, rest = text.split(_SOUND_SEP, 1)
+    soundscape, music = rest.split(_MUSIC_SEP, 1)
+    return prompt, soundscape.strip(), music.strip()
+
+
+def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False, soundscape="", music=""):
+    references, prompt, selection_report = select_references(references, join_sections(prompt, soundscape, music))
+    prompt, soundscape, music = split_sections(prompt)
     ordered = list(reference_layout(references))
     if task not in ("h3_image", "h3_video"):
         raise ValueError("Unsupported receiving model family.")
@@ -331,23 +366,28 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False)
             raise ValueError("<Picture N> requires exactly one outfit group. Use <Outfit 1>, <Outfit 2>, etc. for multiple outfits.")
         text = text.replace("<Picture N>", next(iter(outfit_aliases.values())))
     explicit_outfit = any(alias in text for alias in outfit_aliases) or any(label in text for label in outfit_labels)
-    for alias, actual in {**typed_aliases, **outfit_aliases, **location_aliases}.items():
-        text = text.replace(alias, actual)
-    unknown_role = re.search(r"<(Character|Item|Motion|Outfit|Location|Style|Reference) \d+>", text)
-    if unknown_role:
-        raise ValueError(f"Prompt refers to missing {unknown_role.group(0)}. Check the reference map.")
+    def expand(value, where):
+        for alias, actual in {**typed_aliases, **outfit_aliases, **location_aliases}.items():
+            value = value.replace(alias, actual)
+        unknown_role = re.search(r"<(Character|Item|Motion|Outfit|Location|Style|Reference) \d+>", value)
+        if unknown_role:
+            raise ValueError(f"{where} refers to missing {unknown_role.group(0)}. Check the reference map.")
+        return value
+    text = expand(text, "Prompt")
+    soundscape = expand(soundscape, "Soundscape") if soundscape else ""
+    music = expand(music, "Music") if music else ""
     if auto_outfit and len(outfit_aliases) == 1 and len(wearer_ids) == 1 and not explicit_outfit:
         if item_ids:
             text = text.rstrip() + f" <Subject {next(iter(wearer_ids))}> is wearing the outfit in {next(iter(outfit_aliases.values()))}."
         else:
             text = text.rstrip(" .") + f", wearing the outfit in {next(iter(outfit_aliases.values()))}."
     all_labels = set(labels.values())
-    for kind, number in re.findall(r"<(Picture|Video|Audio|Subject) (\d+)>", text):
+    for kind, number in re.findall(r"<(Picture|Video|Audio|Subject) (\d+)>", " ".join((text, soundscape, music))):
         if (kind == "Subject" and int(number) not in subject_ids) or (kind != "Subject" and f"<{kind} {number}>" not in all_labels):
             raise ValueError(f"Prompt refers to missing <{kind} {number}>. Check the reference map.")
     if task == "h3_video":
-        soundscape = ("Follow the shot instruction for referenced audio, speech and music." if counters['audio'] else "No dialogue.")
-        music = ("Use referenced music only as requested in the shot instruction." if counters['audio'] else "No music is requested.")
+        soundscape = soundscape or ("Follow the shot instruction for referenced audio, speech and music." if counters['audio'] else DEFAULT_SOUNDSCAPE_WITH_DIALOGUE if DIALOGUE.search(text) else DEFAULT_SOUNDSCAPE)
+        music = music or ("Use referenced music only as requested in the shot instruction." if counters['audio'] else DEFAULT_MUSIC)
         subject_retention = "\n".join(
             f"<Subject {i}>: preserve object identity, shape, proportions, colors, materials and distinctive details."
             if i in item_ids else
