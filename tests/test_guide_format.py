@@ -161,6 +161,42 @@ class GuideStructureTests(unittest.TestCase):
         self.assertIn('<Audio 1>: reference - used as described in the shot instruction.', lines)
         self.assertTrue(section(text, 'summary').startswith('[reference generation + audio reference] '))
 
+    def couple(self, outfits):
+        refs = common.add_pack(h.pack(name='Eve'), None, 'character', alias='Eve')
+        refs = common.add_pack(h.pack(name='Adam'), refs, 'character', alias='Adam')
+        for i in range(outfits):
+            refs = common.add_pack(h.pack(name=f'Dress{i}'), refs, 'outfit')
+        return refs
+
+    def test_an_outfit_goes_to_the_characters_in_its_sentence(self):
+        prompt = '<Eve> enters wearing <Outfit 2>. <Adam> follows. [Shot 2] At 00:03.000, <Adam> puts on <Outfit 1>.'
+        for auto in (True, False):
+            lines = section(guide(prompt, self.couple(2), auto_outfit=auto), 'retention_analysis')
+            self.assertIn('<Subject 3> (transferred to <Subject 2> in [Shot 2]): attribute_transfer - the clothing only; '
+                          'the target keeps its defined identity and physique.', lines)
+            self.assertIn('<Subject 4> (transferred to <Subject 1> in [Shot 1])', lines)
+        lines = section(guide('<Eve> and <Adam> dance in <Outfit 1>.', self.couple(1)), 'retention_analysis')
+        self.assertIn('<Subject 3> (transferred to <Subject 1> and <Subject 2> in [Shot 1])', lines)
+        # the summary counts too
+        lines = section(guide('<Eve> and <Adam> dance.', self.couple(1), summary='<Adam> dances in <Outfit 1>.'),
+                        'retention_analysis')
+        self.assertIn('<Subject 3> (transferred to <Subject 2> in [Shot 1])', lines)
+
+    def test_an_unnamed_outfit_is_not_assigned_and_auto_outfit_needs_one_wearer(self):
+        for auto in (True, False):  # Auto Outfit leaves two possible wearers alone
+            text = guide('<Eve> and <Adam> dance.', self.couple(1), auto_outfit=auto)
+            self.assertNotIn('wearing', section(text, 'detailed_description'))
+            self.assertIn('<Subject 3> (not assigned in the shot instruction): attribute_transfer - the clothing only, '
+                          'applied only where the shot instruction asks for it.', section(text, 'retention_analysis'))
+        refs = common.add_pack(h.pack(name='Eve'), None, 'character', alias='Eve')
+        refs = common.add_pack(h.pack(name='Dress'), refs, 'outfit')
+        self.assertIn('<Subject 2> (not assigned in the shot instruction)',
+                      section(guide('<Eve> dances.', refs, auto_outfit=False), 'retention_analysis'))
+        # filtering drops an outfit the prompt does not name
+        text = h.core.assemble(*h.core.select_references(self.couple(1), '<Eve> and <Adam> dance.', True)[:2],
+                               'h3_video', prompt_structure=GUIDE)[0]
+        self.assertNotIn('outfit', text)
+
     def test_unknown_tag_in_summary_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'missing <Ghost>'):
             guide(summary='<Ghost> watches.')
@@ -178,6 +214,24 @@ class GuideStructureTests(unittest.TestCase):
         self.assertEqual(out['result'][2], text)
         self.assertIn('<Tango> -> <Pose 1> -> <Subject 4> -> <Picture 1>, <Picture 2>', out['result'][1])
         self.assertIn('<Stage> -> <Location 1> -> <Subject 3> -> <Picture 9>, <Picture 10>', out['result'][1])
+
+    def test_general_reference_and_picture_groups(self):
+        refs = common.add_pack(h.pack(name='Props', count=2), tango_refs(), 'reference')
+        refs = common.add_pack(h.pack(name='Card', count=1), refs, 'reference')
+        # set by hand: 'picture' needs shared RefPacks 1.4.2, and the compiler must accept it either way
+        refs['groups'][-1]['role'] = 'picture'
+        text = guide('<Eve> holds <Reference 1>.', refs, summary='<Eve> and <Reference 1>.',
+                     soundscape='The rattle of <Reference 1>.')
+        for name in ('summary', 'detailed_description', 'overall_soundscape'):
+            self.assertIn('<Picture 11> and <Picture 12>', section(text, name))
+        self.assertNotIn('<Reference', text)
+        self.assertIn('<Picture 11> and <Picture 12> is a general reference', text)
+        self.assertIn('<Picture 13> is a general reference', text)
+        with self.assertRaisesRegex(ValueError, 'missing <Reference 5>'):
+            guide('<Eve> holds <Reference 5>.', refs)
+        filtered = self.encode('<Eve> holds <Reference 1>.', refs, prompt_structure=GUIDE, use_only_referenced=True)
+        self.assertIn('<Picture 4> and <Picture 5> is a general reference', filtered)
+        self.assertNotIn('<Picture 6>', filtered)
 
     def test_image_prompts_use_the_subjects_but_no_video_sections(self):
         text = guide(task='h3_image', summary='A tango.', continuation='extend')
