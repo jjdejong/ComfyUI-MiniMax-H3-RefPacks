@@ -216,6 +216,24 @@ class GuideStructureTests(unittest.TestCase):
         self.assertIn('<Tango> -> <Pose 1> -> <Subject 4> -> <Picture 1>, <Picture 2>', out['result'][1])
         self.assertIn('<Stage> -> <Location 1> -> <Subject 3> -> <Picture 9>, <Picture 10>', out['result'][1])
 
+    def test_general_reference_and_picture_groups(self):
+        refs = common.add_pack(h.pack(name='Props', count=2), tango_refs(), 'reference')
+        refs = common.add_pack(h.pack(name='Card', count=1), refs, 'reference')
+        # set by hand: 'picture' needs shared RefPacks 1.4.2, and the compiler must accept it either way
+        refs['groups'][-1]['role'] = 'picture'
+        text = guide('<Eve> holds <Reference 1>.', refs, summary='<Eve> and <Reference 1>.',
+                     soundscape='The rattle of <Reference 1>.')
+        for name in ('summary', 'detailed_description', 'overall_soundscape'):
+            self.assertIn('<Picture 11> and <Picture 12>', section(text, name))
+        self.assertNotIn('<Reference', text)
+        self.assertIn('<Picture 11> and <Picture 12> is a general reference', text)
+        self.assertIn('<Picture 13> is a general reference', text)
+        with self.assertRaisesRegex(ValueError, 'missing <Reference 5>'):
+            guide('<Eve> holds <Reference 5>.', refs)
+        filtered = self.encode('<Eve> holds <Reference 1>.', refs, prompt_structure=GUIDE, use_only_referenced=True)
+        self.assertIn('<Picture 4> and <Picture 5> is a general reference', filtered)
+        self.assertNotIn('<Picture 6>', filtered)
+
     def test_image_prompts_use_the_subjects_but_no_video_sections(self):
         text = guide(task='h3_image', summary='A tango.', continuation='extend')
         self.assertIn('<Subject 3> is the location shown in', text)

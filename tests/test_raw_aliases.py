@@ -67,9 +67,9 @@ class RawSelectionTests(unittest.TestCase):
         self.assertIn('Included: <Room> (Room)', report)
 
     def test_numbered_tags_are_refused(self):
-        raw = "summary:\n<Eve> dances in <Picture 3>.\n"
-        with self.assertRaisesRegex(ValueError, r'aliases only.*<Picture 3>'):
-            h.core.select_references(self.refs, raw, True)
+        for tag in ('<Picture 3>', '<Reference 1>'):
+            with self.subTest(tag), self.assertRaisesRegex(ValueError, f'aliases only.*{tag}'):
+                h.core.select_references(self.refs, f"summary:\n<Eve> dances in {tag}.\n", True)
 
     def test_no_alias_is_refused(self):
         with self.assertRaisesRegex(ValueError, 'no pack alias'):
