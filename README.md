@@ -27,7 +27,7 @@ Prepare your characters, objects, outfits, locations, motion clips and audio onc
 
 The collection builds on **[BExplains RefPacks](https://github.com/BExplains/ComfyUI-RefPacks)**, which supplies individual pack loading/saving, reference grouping and self-contained scene files. Install both packages alongside each other.
 
-**Version 1.4.0.** The shared package's Flux 2 and LTXV adapters remain experimental testing integrations. This collection handles H3-specific preparation, prompt formats, temporal rules and output intent.
+**Version 1.4.2.** The shared package's Flux 2 and LTXV adapters remain experimental testing integrations. This collection handles H3-specific preparation, prompt formats, temporal rules and output intent.
 
 ## Contents
 
@@ -76,7 +76,7 @@ comfy node install bexplains-h3-refpacks
 
 [Registry listing](https://registry.comfy.org/publishers/bexplains/nodes/bexplains-h3-refpacks). New releases must complete registry security processing before an active release is available.
 
-The H3 collection requires the shared **BExplains RefPacks 1.4.0 or newer** custom-node package. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
+The H3 collection requires the shared **BExplains RefPacks 1.4.2 or newer** custom-node package for the `picture` role. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
 
 ### Install from source
 
@@ -162,11 +162,13 @@ Match prompt format, Auto Outfit and Allow Raw Prompt to the receiver. Inspector
 
 | Node / internal ID | Main inputs | Output and behavior |
 | --- | --- | --- |
-| **Encode H3 Image Refpack** / `BExplainsH3EncodeImages` | `vae`, `image` (internal name `images`), expanding `image_2`… inputs, `name`, `reference_megapixels` | One RefPack containing all images in socket order, then batch order; each input accepts a single image or batch |
-| **Encode H3 Video Refpack** / `BExplainsH3EncodeVideo` | `vae`, decoded `frames`, source `fps`, `name`, `reference_megapixels`, `frame_policy` | One video RefPack; resamples to 24 fps and pads or trims to `17n + 5` |
-| **Encode H3 Audio Refpack** / `BExplainsH3EncodeAudio` | `audio_vae`, `audio`, `name` | One audio RefPack; native audio encoding/resampling path |
+| **Encode H3 Image Refpack** / `BExplainsH3EncodeImages` | `vae`, optional `image` (internal name `images`) and expanding `image_2`… inputs, `name`, `reference_megapixels` | One RefPack containing all connected images in socket order, then batch order; each input accepts a single image or batch |
+| **Encode H3 Video Refpack** / `BExplainsH3EncodeVideo` | `vae`, optional decoded `frames`, source `fps`, `name`, `reference_megapixels`, `frame_policy` | One video RefPack; resamples to 24 fps and pads or trims to `17n + 5` |
+| **Encode H3 Audio Refpack** / `BExplainsH3EncodeAudio` | `audio_vae`, optional `audio`, `name` | One audio RefPack; native audio encoding/resampling path |
 | **BExplains Pack Existing H3 Latent** / `BExplainsH3PackLatent` | `latent`, matching `vision_images`, `kind`, `name`, `fps` | Wraps matching cached data without another VAE encode |
 | **BExplains Import H3 RefMod** / `BExplainsH3ImportRefMod` | `filename`, `vae`, `name`, optional original images/frames | Limited one-time import of standalone full-encode image/video RefMods |
+
+When all media inputs on one of these encoders are disconnected, it returns no pack without calling the VAE. A following Add RefPack passes the existing reference chain through unchanged. For the image encoder, later image sockets can still supply images when the first socket is empty. Connected but invalid media still raises an error.
 
 Connect differently sized images to separate image inputs to preserve their framing. More sockets appear as you connect images, up to 64 inputs. Each image is resized independently using the existing H3 preparation rules; images are never cropped or resized to match a different socket. Existing batch connections and saved workflows remain supported. This cannot restore content already cropped by an upstream batching node.
 
@@ -289,9 +291,11 @@ Character and Item alias counters are independent, while their native Subject ID
 | `motion` | `<Motion n>` | The motion group's actual Video slots |
 | `video` | `<Video n>` | Native video slot; numbered across all video entries |
 | `audio` | `<Audio n>` | Native audio slot |
-| `reference` | `<Picture n>` for images | General visual reference, without a prescribed subject definition |
+| `picture` | `<Picture n>` | Generic image, addressed by its native Picture slot |
+| `reference` | `<Reference n>` | General image, video or audio group; expands to its actual Picture, Video or Audio slots |
 
 Multiple views within one Character or Item group define one subject. Multiple videos within a Motion group expand to all of that group's Video slots. Native reference presentation orders images first, then videos, then audio.
+`<Reference n>` numbers groups, while `<Picture n>` numbers individual image entries across all roles. A reference group with multiple entries expands to every mapped native slot. Use the inspector to see both numbers. Raw structured prompts bypass this expansion and use native slots directly.
 
 For example:
 
@@ -306,6 +310,8 @@ Motion is role-aware prompt guidance. It does not change the model's underlying 
 With exactly one Character or generic Subject group, exactly one outfit group, and no explicit mention of that outfit, Auto Outfit adds a clothing instruction.
 
 Item groups do not count as wearers. When an item is also present, the added sentence explicitly identifies the wearer's Subject ID. With multiple possible wearers, the compiler does not choose one automatically. Turn Auto Outfit off to keep the reference available without that automatic instruction.
+
+Otherwise the prompt decides who wears an outfit. In the MiniMax guide structure, the outfit's `attribute_transfer` line names the characters mentioned in the same sentence as it, in the shot text or the summary (`<Eve> enters wearing <Outfit 1>.`); a `[Shot N]` marker also starts a sentence. An outfit the prompt never names is dropped when Use Only Referenced Packs is on; with filtering off it stays in the definitions and is marked as not assigned.
 
 ### Compiled prompt formats
 
@@ -324,7 +330,7 @@ Using the video model for a still image retains its video-architecture prompt fo
 
 - Every reused visual is a `<Subject N>`: characters, items and subjects keep their IDs; outfits, locations, styles, poses and motion follow in presentation order. `<Location 1>`, `<Outfit 1>`, `<Pose 1>` and so on resolve to those subjects, and Inspect shows the mapping.
 - **summary** opens with a task tag: `[reference generation]` for image or video references, `+ audio reference` for audio, and `[video continuation + ...]` when the clip continues existing footage. The **summary** input supplies the short overview the guide asks for (aliases resolve); empty uses the shot prompt. Start the summary with your own `[...]` tag, such as `[keyframe completion + reference generation]`, to replace the automatic one.
-- **retention_analysis** has one line per reference with the guide's markers: `fully_preserved` for characters, items and locations; `attribute_transfer` for outfits, poses and motion (to the characters in the same shots) and for styles (whole video); `partially_preserved` for source videos; `reference` for audio. The shots come from the `[Shot N]` markers in the prompt: name each subject by its tag or alias in every shot it appears in.
+- **retention_analysis** has one line per reference with the guide's markers: `fully_preserved` for characters, items and locations; `attribute_transfer` for outfits (to the characters in the same sentence, or the single wearer Auto Outfit dresses), poses and motion (to the characters in the same shots) and for styles (whole video); `partially_preserved` for source videos; `reference` for audio. The shots come from the `[Shot N]` markers in the prompt: name each subject by its tag or alias in every shot it appears in.
 - **detailed_description** is the shot prompt. The guide asks for one or two sentences of overall style, then `[Shot 1]`, with later cuts as `[Shot 2] At 00:04.000, ...`, in 350-500 words.
 
 **legacy** is the 1.3.0 layout and the default of the Python API (`assemble`). The **summary** input still replaces its summary there; the continuation is ignored.
