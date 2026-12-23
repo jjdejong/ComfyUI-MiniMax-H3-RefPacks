@@ -28,6 +28,7 @@ from .core import (
     validate_pack,
     reference_window,
     reference_layout,
+    reference_limit_warning,
     subject_numbers,
     select_references,
 )
@@ -397,6 +398,10 @@ def compile_h3_prompt(task, references, prompt, length, auto_outfit, compress_mo
     compiled, blocks, items, mapping = assemble(references, prompt, task, auto_outfit, allow_raw_prompt=allow_raw_prompt,
                                                 prompt_structure=prompt_structure, continuation=continuation)
     mapping = selection_report + "\n\n" + mapping
+    limit_warning = reference_limit_warning(references) if task == "h3_video" else ""
+    if limit_warning:
+        log(limit_warning)
+        mapping = limit_warning + "\n\n" + mapping
     if intent == "h3_video":
         mapping += "\nReference policy: " + ("Compress Motion — complete source clips" if compress_motion else "native leading window, capped at output length")
         for group in references["groups"]:
@@ -558,6 +563,11 @@ class BExplainsInspectRefPacks:
             counts={kind:sum(e['kind']==kind for e in g['entries']) for kind in ('image','video','audio')}
             lines.append(f"{g.get('source_file') or g['name']}: {counts['image']} picture(s), {counts['video']} video(s), {counts['audio']} audio clip(s)")
         mapping=selection_report + '\n' + '\n'.join(lines)
+        limit_warning=reference_limit_warning(references) if prompt_format == "H3 Video" else ""
+        if limit_warning:
+            if any(e['kind'] == 'video' for g in references['groups'] for e in g['entries']):
+                limit_warning += " Video length is counted before the encoder trims clips to the output length."
+            mapping=limit_warning + '\n\n' + mapping
         compiled=""
         preview_error=""
         if prompt.strip():

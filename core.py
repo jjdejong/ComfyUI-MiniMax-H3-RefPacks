@@ -141,6 +141,33 @@ def reference_layout(references):
                     yield gi,ei,e,label
 
 
+# MiniMax's published reference limits for H3 video (Ref2VA). Nothing enforces them locally: beyond them the
+# model still runs, outside what it was trained on. 362 frames is 15 seconds on H3's 17n+5 frame grid.
+REFERENCE_LIMITS = {"image": (9, "pictures"), "video": (3, "videos"), "audio": (3, "audio clips")}
+REFERENCE_VIDEO_FRAMES = 362
+
+
+def reference_limit_warning(references):
+    """Text naming every published H3 video limit these references exceed, or an empty string."""
+    entries = [e for g in references["groups"] for e in g["entries"]]
+    over = []
+    for kind, (limit, noun) in REFERENCE_LIMITS.items():
+        count = sum(e["kind"] == kind for e in entries)
+        if count > limit:
+            over.append(f"{count} {noun} (limit {limit})")
+    frames = 0
+    for e in entries:
+        if e["kind"] == "video":
+            n = int(e["frame_count"] if "frame_count" in e else (e["latent"].shape[2] - 2) // 5 * 17 + 5)
+            frames += min(n, int(e.get("original_resampled_frames", n)))  # padding is not source footage
+    if frames > REFERENCE_VIDEO_FRAMES:
+        over.append(f"{frames / 24.0:.1f} seconds of reference video in total (limit 15)")
+    if not over:
+        return ""
+    return ("WARNING: more references than MiniMax documents for H3 video: " + "; ".join(over)
+            + ". All of them are still used, but results may be less reliable.")
+
+
 RAW_PROMPT_SECTIONS = frozenset((
     "subject_definitions", "summary", "retention_analysis", "detailed_description",
     "description", "overall_soundscape", "non_diegetic_music",

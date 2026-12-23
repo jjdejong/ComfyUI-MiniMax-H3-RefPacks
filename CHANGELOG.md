@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Warn in the H3 receiver's report, the console and Inspect RefPacks when a video-model shot exceeds MiniMax's documented reference limits: 9 pictures, 3 videos, 3 audio clips or 15 seconds of reference video in total. References are still all used.
 - MiniMax guide structure: an outfit's `attribute_transfer` line names the characters mentioned in the same sentence as the outfit (shot text or summary), instead of every character in the shot. An outfit the prompt never names, kept because filtering is off, is marked as not assigned. Auto Outfit is unchanged: one outfit, one wearer.
 
 ## 1.4.2 — 2026-12-19

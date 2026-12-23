@@ -150,6 +150,10 @@ ComfyUI/models/refpacks/references/concert_opening.references.safetensors
 
 For another shot, use **Load RefPack Bundles** and connect it directly to the H3 receiver or inspector. The file contains all pack data, roles and ordering; the original individual pack files are not required. It does not include prompts, samplers or model weights.
 
+### Reference limits
+
+MiniMax documents at most 9 pictures, 3 videos and 3 audio clips for H3 video, with 15 seconds of reference video in total. The receiver's report (and the console) and **BExplains Inspect Refpacks** start with a warning when a shot exceeds one of these. Nothing is dropped or refused. Only the references actually sent count: groups excluded by **use_only_referenced** do not, and the receiver counts video after trimming it to the output length, while the inspector counts the stored length. The H3 Image model has no such warning.
+
 ### Inspect before sampling
 
 Connect the reference set to **BExplains Inspect Refpacks**. Its map identifies each `<Picture n>`, `<Video n>` and `<Audio n>` with the source pack and local entry number. Enter an optional instruction to preview its compiled prompt without loading or running the text encoder.
